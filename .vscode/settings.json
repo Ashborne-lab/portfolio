@@ -1,0 +1,6 @@
+{
+  "css.customData": [".vscode/tailwind.json"],
+  "css.validate": true,
+  "scss.validate": true,
+  "css.lint.unknownAtRules": "ignore"
+}
