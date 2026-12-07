@@ -266,7 +266,9 @@ export function createGallery(ctx: LayerCtx, data: PanelData[]): Layer {
       if (!group.visible) return;
       const prog = workProgress() ?? 0;
       const goal = prog * (n - 1);
-      cur += (goal - cur) * (ctx.reducedMotion ? 1 : 1 - Math.pow(0.004, dt));
+      // follow the (already eased) scroll exactly: a second easing here would make the
+      // screens lag behind the page and feel floaty
+      cur = goal;
       group.rotation.y = -cur * A;
       group.position.y = cur * H * scale + (1 - pres) * -2.5 + (ctx.small ? 0.35 : 0.15);
       group.rotation.z = 0.05;

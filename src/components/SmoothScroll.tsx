@@ -1,33 +1,36 @@
 'use client';
 
 import { useEffect } from 'react';
+import { onFrame } from './ticker';
 
 /**
- * Inertial wheel scrolling: the wheel sets a target and the page eases towards it.
- * It drives the native scroll position, so the scrollbar, keyboard, anchors, find-in-page
- * and screen readers keep working. Off for touch devices and reduced motion.
+ * Inertial wheel scrolling: the wheel sets a target and the page eases towards it with a
+ * frame-rate-independent exponential (same feel at 60, 120 or 144 Hz). It drives the
+ * native scroll position on the shared ticker, before the scene renders, so the scrollbar,
+ * keyboard, anchors, find-in-page and screen readers keep working.
+ * Off for touch devices and reduced motion.
  */
+const LAMBDA = 7.5; // higher = snappier; ~0.12 per 60 Hz frame
+
 export default function SmoothScroll() {
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || window.matchMedia('(pointer: coarse)').matches) return;
     let target = window.scrollY;
     let cur = target;
-    let raf = 0;
-    let running = false;
+    let moving = false;
     const max = () => document.documentElement.scrollHeight - window.innerHeight;
     const go = (y: number) => window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
 
-    const loop = () => {
-      cur += (target - cur) * 0.085;
-      if (Math.abs(target - cur) < 0.5) {
+    const off = onFrame((dt) => {
+      if (!moving) return;
+      cur += (target - cur) * (1 - Math.exp(-LAMBDA * dt));
+      if (Math.abs(target - cur) < 0.3) {
         cur = target;
-        running = false;
-        go(cur);
-        return;
+        moving = false;
       }
       go(cur);
-      raf = requestAnimationFrame(loop);
-    };
+    }, 0);
+
     // let inner scrollers (guide log, code blocks) keep their own wheel
     const innerScroller = (el: EventTarget | null) => {
       for (let n = el as HTMLElement | null; n && n !== document.body; n = n.parentElement) {
@@ -40,22 +43,19 @@ export default function SmoothScroll() {
       if (e.ctrlKey || e.defaultPrevented || Math.abs(e.deltaX) > Math.abs(e.deltaY) || innerScroller(e.target)) return;
       if (document.body.style.overflow === 'hidden') return;
       e.preventDefault();
-      if (!running) target = cur = window.scrollY;
+      if (!moving) target = cur = window.scrollY;
       const d = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * window.innerHeight : e.deltaY;
       target = Math.max(0, Math.min(max(), target + d));
-      if (!running) {
-        running = true;
-        raf = requestAnimationFrame(loop);
-      }
+      moving = true;
     };
     // keyboard, scrollbar and anchor jumps move the page directly: follow them
     const onScroll = () => {
-      if (!running) target = cur = window.scrollY;
+      if (!moving) target = cur = window.scrollY;
     };
     window.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
-      cancelAnimationFrame(raf);
+      off();
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('scroll', onScroll);
     };

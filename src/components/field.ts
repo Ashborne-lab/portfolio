@@ -32,6 +32,7 @@ import {
 } from 'three';
 import { BLIT_FS, COPY_FS, FULLSCREEN_VS, SWIRL_FS, createOrb } from './glass';
 import { workPresence } from './work-progress';
+import { onFrame } from './ticker';
 
 export type Layer = { update(dt: number, time: number): void; dispose(): void };
 
@@ -40,9 +41,8 @@ export type GlassShared = { tScene: { value: Texture | null }; uRes: { value: Ve
 export type LayerCtx = { scene: Scene; glassScene: Scene; glass: GlassShared; camera: Camera; small: boolean; reducedMotion: boolean };
 
 export type FieldHandle = {
-  setFormation(f: number): void;
-  setDim(d: number): void;
-  setPlace(x: number, y: number): void;
+  /** Sections with data-formation / data-dim / data-place drive the scene by scroll position. */
+  setSections(els: HTMLElement[]): void;
   /** Returns a function that removes and disposes the layer. */
   addLayer(make: (ctx: LayerCtx) => Layer): () => void;
   dispose(): void;
@@ -140,16 +140,12 @@ function build(N: number) {
 }
 
 const common = /* glsl */ `
-  uniform float uMorph, uTime, uDim, uAspect;
+  uniform float uFrom, uTo, uT, uTime, uDim, uAspect, uDpr;
   uniform vec2 uPointer;
   attribute vec3 aP0, aP1, aP2, aP3;
-  vec3 morph() {
-    float m = clamp(uMorph, 0.0, 3.0);
-    vec3 p = mix(aP0, aP1, smoothstep(0.0, 1.0, m));
-    p = mix(p, aP2, smoothstep(1.0, 2.0, m));
-    p = mix(p, aP3, smoothstep(2.0, 3.0, m));
-    return p;
-  }
+  vec3 pick(float i) { return i < 0.5 ? aP0 : i < 1.5 ? aP1 : i < 2.5 ? aP2 : aP3; }
+  // a direct morph between the two formations either side of the scroll position
+  vec3 morph() { return mix(pick(uFrom), pick(uTo), uT); }
   float query(vec4 clip) {
     vec2 ndc = clip.xy / clip.w;
     vec2 d = ndc - uPointer; d.x *= uAspect;
@@ -174,7 +170,7 @@ const pointsVS = /* glsl */ `
     vDepth = clamp((-mv.z - 3.0) / 7.0, 0.0, 1.0);
     vCol = iri(p.x * 0.09 + p.y * 0.07 + aSeed * 0.25 + uTime * 0.03);
     gl_Position = clip;
-    gl_PointSize = (4.5 + 7.0 * vQ + 5.0 * step(0.985, aSeed)) * (6.0 / -mv.z) * DPR;
+    gl_PointSize = (4.5 + 7.0 * vQ + 5.0 * step(0.985, aSeed)) * (6.0 / -mv.z) * uDpr;
   }
 `;
 
@@ -221,7 +217,7 @@ const linesFS = /* glsl */ `
 //    as the page scrolls (the "dive"), with a soft depth-of-field bokeh
 //  · vortex: a dense, colourful swirl around the gallery spine, shown only in the gallery
 const dustVS = /* glsl */ `
-  uniform float uTime, uDim, uScroll, uVortex;
+  uniform float uTime, uDim, uScroll, uVortex, uDpr;
   attribute float aSeed;
   varying float vA; varying float vRing; varying vec3 vCol;
   void main() {
@@ -237,11 +233,11 @@ const dustVS = /* glsl */ `
     float blur = clamp(abs(-mv.z - 6.0) / 3.5, 0.0, 1.0);
     float k = fract(aSeed * 7.13);
     if (amb) {
-      gl_PointSize = (1.6 + blur * 18.0 * k) * (6.0 / max(-mv.z, 0.5)) * DPR;
+      gl_PointSize = (1.6 + blur * 18.0 * k) * (6.0 / max(-mv.z, 0.5)) * uDpr;
       vA = mix(0.55, 0.06, blur) * (0.5 + 0.5 * uDim);
       vCol = k < 0.6 ? vec3(0.78, 0.84, 0.45) : vec3(0.55, 0.90, 0.84);
     } else {
-      gl_PointSize = (2.0 + blur * 10.0 * k + 2.0 * k) * (6.0 / max(-mv.z, 0.5)) * DPR;
+      gl_PointSize = (2.0 + blur * 10.0 * k + 2.0 * k) * (6.0 / max(-mv.z, 0.5)) * uDpr;
       vA = mix(0.9, 0.2, blur) * uVortex;
       vCol = k < 0.3 ? vec3(0.95, 0.42, 0.75) : k < 0.55 ? vec3(0.60, 0.50, 1.0) : k < 0.8 ? vec3(0.38, 0.92, 0.85) : vec3(0.95, 0.80, 0.42);
     }
@@ -271,9 +267,9 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   } catch {
     return null;
   }
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  // pixel ratio adapts at run time (see "adaptive quality" below)
+  let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   renderer.setPixelRatio(dpr);
-  const DPR = dpr.toFixed(2);
 
   const small = window.innerWidth < 760;
   const N = small ? 900 : (navigator.hardwareConcurrency || 4) >= 8 ? 2200 : 1500;
@@ -281,7 +277,10 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const seeds = new Float32Array(N).map((_, i) => ((i * 9301 + 49297) % 233280) / 233280);
 
   const uniforms = {
-    uMorph: { value: 3 },
+    uFrom: { value: 3 },
+    uTo: { value: 3 },
+    uT: { value: 0 },
+    uDpr: { value: dpr },
     uTime: { value: 0 },
     uDim: { value: 1 },
     uPulse: { value: opts.reducedMotion ? 0 : 1 },
@@ -293,7 +292,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const mat = (vs: string, fs: string) =>
     new ShaderMaterial({
       uniforms,
-      vertexShader: vs.replace(/DPR/g, DPR),
+      vertexShader: vs,
       fragmentShader: fs,
       transparent: true,
       depthWrite: false,
@@ -366,7 +365,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   swirlMesh.frustumCulled = false;
   bgScene.add(swirlMesh);
   const blit = new ShaderMaterial({
-    uniforms: { tMap: { value: bgRT.texture }, uBg: { value: 1 } },
+    uniforms: { tMap: { value: bgRT.texture }, uBg: { value: 1 }, uTime: uniforms.uTime },
     vertexShader: FULLSCREEN_VS,
     fragmentShader: BLIT_FS,
     depthTest: false,
@@ -390,88 +389,124 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const orb = createOrb(glass);
   glassScene.add(orb);
 
-  let target = 3;
-  let dimTarget = 1;
-  const place = new Vector2(0, 0);
-  const placeTarget = new Vector2(0, 0);
   const pointer = new Vector2(10, 10);
   const pointerTarget = new Vector2(10, 10);
-  let scrollY = window.scrollY;
-  uniforms.uScroll.value = scrollY;
   const layers: Layer[] = [];
+
+  /* ── scene state as a pure function of the scroll position ──────────────
+     Each section has a "hold" zone where its formation / dim / placement are exact;
+     between two zones the state is interpolated by scroll distance (smoothstep).
+     No timers: the scene moves exactly as much as the page does. */
+  type Stop = { from: number; to: number; f: number; dim: number; x: number; y: number };
+  let sectionEls: HTMLElement[] = [];
+  let stops: Stop[] = [];
+  const measure = () => {
+    const vh = window.innerHeight;
+    stops = sectionEls
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        const top = r.top + window.scrollY;
+        const pad = Math.min(vh * 0.35, r.height * 0.45);
+        const [x, y] = (el.dataset.place ?? '0,0').split(',').map(Number);
+        return { from: top + pad, to: top + r.height - pad, f: Number(el.dataset.formation ?? 0), dim: Number(el.dataset.dim ?? 1) * (small ? 0.65 : 1), x: x || 0, y: y || 0 };
+      })
+      .sort((p, q) => p.from - q.from);
+  };
+  const ro = new ResizeObserver(measure);
+  ro.observe(document.body);
+  const state = { from: 3, to: 3, t: 0, dim: 1, x: 0, y: 0 };
+  const hold = (st: Stop) => Object.assign(state, { from: st.f, to: st.f, t: 0, dim: st.dim, x: st.x, y: st.y });
+  const sample = (mid: number) => {
+    if (!stops.length) return;
+    const i = stops.findIndex((st) => mid < st.from);
+    if (i === 0) return hold(stops[0]);
+    if (i === -1) return hold(stops[stops.length - 1]);
+    const a = stops[i - 1];
+    const b = stops[i];
+    if (mid <= a.to) return hold(a);
+    const k = Math.min(1, (mid - a.to) / Math.max(1, b.from - a.to));
+    const e = k * k * (3 - 2 * k);
+    Object.assign(state, { from: a.f, to: b.f, t: e, dim: a.dim + (b.dim - a.dim) * e, x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e });
+  };
+  /** how much of formation f is showing (0–1) */
+  const weight = (f: number) => (state.from === f ? 1 - state.t : 0) + (state.to === f ? state.t : 0);
 
   const resize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     bgRT.setSize(Math.ceil((w * dpr) / 3), Math.ceil((h * dpr) / 3));
     sceneRT.setSize(Math.floor(w * dpr), Math.floor(h * dpr));
     glass.uRes.value.set(Math.floor(w * dpr), Math.floor(h * dpr));
+    uniforms.uDpr.value = dpr;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     uniforms.uAspect.value = w / h;
+    measure();
   };
   const onMove = (e: PointerEvent) => {
     if (e.pointerType === 'touch') return;
     pointerTarget.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
   };
   const onLeave = () => pointerTarget.set(10, 10);
-  const onScroll = () => {
-    scrollY = window.scrollY;
-    uniforms.uScroll.value = scrollY;
-  };
   resize();
   window.addEventListener('resize', resize);
   window.addEventListener('pointermove', onMove, { passive: true });
   document.addEventListener('pointerleave', onLeave);
-  window.addEventListener('scroll', onScroll, { passive: true });
 
-  let raf = 0;
-  let last = performance.now();
-  let running = true;
-  let hidden = false;
-  const frame = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    const ease = opts.reducedMotion ? 1 : 1 - Math.pow(0.002, dt);
-    uniforms.uMorph.value += (target - uniforms.uMorph.value) * ease;
-    uniforms.uDim.value += (dimTarget - uniforms.uDim.value) * ease;
-    place.lerp(placeTarget, ease);
-    pointer.lerp(pointerTarget, opts.reducedMotion ? 1 : 1 - Math.pow(0.0005, dt));
+  let lastKey = '';
+  let qFrames = 0;
+  let qTime = 0;
+  const off = onFrame((dt) => {
+    if (document.hidden) return;
+    const y = window.scrollY; // already moved by the smooth scroll earlier in this frame
+    uniforms.uScroll.value = y;
+    sample(y + window.innerHeight / 2);
+    uniforms.uFrom.value = state.from;
+    uniforms.uTo.value = state.to;
+    uniforms.uT.value = state.t;
+    uniforms.uDim.value = state.dim;
+    pointer.lerp(pointerTarget, opts.reducedMotion ? 1 : 1 - Math.exp(-6 * dt));
     uniforms.uPointer.value.copy(pointer);
     if (!opts.reducedMotion) uniforms.uTime.value += dt;
     const t = uniforms.uTime.value;
 
     const wide = window.innerWidth > 900;
-    group.position.x = wide ? place.x : 0;
-    group.position.y = wide ? place.y : place.y * 0.5;
-    group.rotation.y = t * 0.045 + scrollY * 0.00035;
+    group.position.x = wide ? state.x : 0;
+    group.position.y = wide ? state.y : state.y * 0.5;
+    group.rotation.y = t * 0.045 + y * 0.00035;
     // tilt for depth, except the helix spine, which stays upright
-    const m = uniforms.uMorph.value;
-    group.rotation.x = (0.12 + Math.sin(t * 0.1) * 0.05) * (1 - Math.max(0, 1 - Math.abs(m - 2)));
+    group.rotation.x = (0.12 + Math.sin(t * 0.1) * 0.05) * (1 - weight(2));
     // slight camera parallax with the pointer (desktop)
     if (pointerTarget.x < 5) {
+      const ease = 1 - Math.exp(-4 * dt);
       camera.position.x += (pointer.x * 0.25 - camera.position.x) * ease;
       camera.position.y += (pointer.y * 0.15 - camera.position.y) * ease;
       camera.lookAt(0, 0, 0);
     }
-    // the orb wraps the thread sphere while the field is in its "resolved" formation
-    const orbOn = Math.max(0, Math.min(1, (m - 2.4) / 0.6));
+    // the glass orb wraps the thread sphere while the field is "resolved"
+    const orbOn = weight(3);
     orb.visible = orbOn > 0.01;
     orb.position.copy(group.position);
     orb.rotation.y = t * 0.1;
-    (orb.material as ShaderMaterial).uniforms.uOpacity.value = orbOn * Math.min(1, uniforms.uDim.value * 1.4);
+    (orb.material as ShaderMaterial).uniforms.uOpacity.value = orbOn * Math.min(1, state.dim * 1.4);
     (orb.material as ShaderMaterial).uniforms.uTime.value = t;
-    swirl.uniforms.uHue.value += (Math.min(1, m / 2) - swirl.uniforms.uHue.value) * ease;
-    blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, uniforms.uDim.value * 1.3);
-
+    swirl.uniforms.uHue.value = Math.min(1, (state.from + (state.to - state.from) * state.t) / 2);
+    blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, state.dim * 1.3);
     uniforms.uVortex.value = workPresence();
     for (const l of layers) l.update(dt, t);
 
+    // reduced motion: nothing animates on its own, so only draw when something changed
+    if (opts.reducedMotion) {
+      const key = `${y}|${pointer.x.toFixed(3)}|${pointer.y.toFixed(3)}|${window.innerWidth}x${window.innerHeight}`;
+      if (key === lastKey) return;
+      lastKey = key;
+    }
+
     renderer.setRenderTarget(bgRT);
     renderer.render(bgScene, camera);
-    const glassOn = glassScene.children.some((c) => c.visible);
-    if (glassOn) {
+    if (glassScene.children.some((c) => c.visible)) {
       renderer.setRenderTarget(sceneRT);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
@@ -484,53 +519,27 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       renderer.render(scene, camera);
     }
 
-    const settled =
-      Math.abs(target - uniforms.uMorph.value) < 0.001 &&
-      Math.abs(dimTarget - uniforms.uDim.value) < 0.001 &&
-      place.distanceTo(placeTarget) < 0.001 &&
-      pointer.distanceTo(pointerTarget) < 0.001;
-    if ((opts.reducedMotion && settled) || hidden) {
-      running = false;
-      return;
+    // adaptive quality: if frames run long for ~1.5 s, lower the pixel ratio a step
+    qFrames++;
+    qTime += dt;
+    if (qFrames === 90) {
+      if (qTime / qFrames > 0.0185 && dpr > 1) {
+        dpr = Math.max(1, dpr - 0.25);
+        resize();
+      }
+      qFrames = 0;
+      qTime = 0;
     }
-    raf = requestAnimationFrame(frame);
-  };
-  const wake = () => {
-    if (!running && !hidden) {
-      running = true;
-      last = performance.now();
-      raf = requestAnimationFrame(frame);
-    }
-  };
-  const onVis = () => {
-    hidden = document.hidden;
-    if (!hidden) wake();
-  };
-  document.addEventListener('visibilitychange', onVis);
-  raf = requestAnimationFrame(frame);
-  if (opts.reducedMotion) {
-    window.addEventListener('scroll', wake, { passive: true });
-    window.addEventListener('pointermove', wake, { passive: true });
-    window.addEventListener('resize', wake);
-  }
+  }, 10);
 
   return {
-    setFormation(f) {
-      target = f;
-      wake();
-    },
-    setDim(d) {
-      dimTarget = d * (small ? 0.65 : 1); // text sits over the field on phones
-      wake();
-    },
-    setPlace(x, y) {
-      placeTarget.set(x, y);
-      wake();
+    setSections(els) {
+      sectionEls = els;
+      measure();
     },
     addLayer(make) {
       const layer = make({ scene, glassScene, glass, camera, small, reducedMotion: opts.reducedMotion });
       layers.push(layer);
-      wake();
       return () => {
         const i = layers.indexOf(layer);
         if (i >= 0) layers.splice(i, 1);
@@ -538,16 +547,12 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       };
     },
     dispose() {
-      cancelAnimationFrame(raf);
+      off();
+      ro.disconnect();
       layers.forEach((l) => l.dispose());
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerleave', onLeave);
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('scroll', wake);
-      window.removeEventListener('pointermove', wake);
-      window.removeEventListener('resize', wake);
       [pg, lg, dg, quad, orb.geometry].forEach((g) => g.dispose());
       [pm, lm, dm, swirl, blit, copy, orb.material as ShaderMaterial].forEach((m) => m.dispose());
       bgRT.dispose();

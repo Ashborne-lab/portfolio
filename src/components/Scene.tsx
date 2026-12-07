@@ -50,30 +50,8 @@ export default function Scene() {
     if (!handle) return;
     let cancelled = false;
     let removeGallery: (() => void) | null = null;
-    // the section containing the viewport's vertical centre drives the scene
-    const els = [...document.querySelectorAll<HTMLElement>('[data-formation]')];
-    let current: HTMLElement | null = null;
-    let raf = 0;
-    const pick = () => {
-      raf = 0;
-      const mid = window.innerHeight / 2;
-      const el = els.find((e) => {
-        const r = e.getBoundingClientRect();
-        return r.top <= mid && r.bottom >= mid;
-      });
-      if (!el || el === current) return;
-      current = el;
-      handle.setFormation(Number(el.dataset.formation ?? 0));
-      handle.setDim(Number(el.dataset.dim ?? 1));
-      const [x, y] = (el.dataset.place ?? '0,0').split(',').map(Number);
-      handle.setPlace(x || 0, y || 0);
-    };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(pick);
-    };
-    pick();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
+    // sections drive the scene by scroll position (see field.ts: setSections)
+    handle.setSections([...document.querySelectorAll<HTMLElement>('[data-formation]')]);
 
     if (document.getElementById('work-track')) {
       (async () => {
@@ -85,9 +63,7 @@ export default function Scene() {
     }
     return () => {
       cancelled = true;
-      cancelAnimationFrame(raf);
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
+      handle.setSections([]);
       removeGallery?.();
     };
   }, [handle, pathname]);

@@ -58,9 +58,14 @@ export const SWIRL_FS = /* glsl */ `
 
 /** Blit the low-res swirl into the main scene (soft upscale). */
 export const BLIT_FS = /* glsl */ `
-  uniform sampler2D tMap; uniform float uBg;
+  uniform sampler2D tMap; uniform float uBg, uTime;
   varying vec2 vUv;
-  void main() { gl_FragColor = vec4(texture2D(tMap, vUv).rgb * uBg, 1.0); }
+  float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main() {
+    // film grain, animated, rendered here instead of a CSS overlay
+    float g = h(gl_FragCoord.xy + floor(uTime * 24.0) * 17.0) - 0.5;
+    gl_FragColor = vec4(texture2D(tMap, vUv).rgb * uBg + g * 0.035, 1.0);
+  }
 `;
 
 export const COPY_FS = /* glsl */ `
