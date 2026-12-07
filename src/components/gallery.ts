@@ -5,17 +5,7 @@
  * behind them (see glass.ts). Each screen shows the project's cover image — or an
  * empty cover slot, drawn on a canvas, until one is added in site.ts.
  */
-import {
-  CanvasTexture,
-  CatmullRomCurve3,
-  Group,
-  Mesh,
-  PlaneGeometry,
-  SRGBColorSpace,
-  ShaderMaterial,
-  TubeGeometry,
-  Vector3,
-} from 'three';
+import { CanvasTexture, Group, Mesh, PlaneGeometry, SRGBColorSpace, ShaderMaterial } from 'three';
 import type { Layer, LayerCtx } from './field';
 import { GLASS_LIB } from './glass';
 import { workPresence, workProgress } from './work-progress';
@@ -148,37 +138,15 @@ const panelFS = /* glsl */ `
   }
 `;
 
-const spineVS = /* glsl */ `
-  uniform float uTime;
-  varying vec3 vN; varying vec3 vV; varying float vY;
-  void main() {
-    vec3 p = position + normal * 0.05 * sin(position.y * 2.4 + uTime * 1.2);
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vY = position.y;
-    gl_Position = projectionMatrix * mv;
-  }
-`;
-
-const spineFS = /* glsl */ `
-  uniform float uTime, uOpacity;
-  varying vec3 vN; varying vec3 vV; varying float vY;
-  ${GLASS_LIB}
-  void main() {
-    float fres = pow(1.0 - max(dot(vN, vV), 0.0), 1.6);
-    vec3 col = refractScene(-vN.xy, 0.05, 1.5) * 0.7;
-    // pastel chrome rather than neon: thin film mixed towards silver
-    vec3 film = mix(thinFilm(fres * 1.6 + vY * 0.08 + uTime * 0.05), vec3(0.85, 0.9, 0.95), 0.6);
-    col += film * (0.18 + fres * 0.75);
-    vec3 L = normalize(vec3(-0.4, 0.8, 0.5));
-    col += pow(max(dot(reflect(-L, vN), vV), 0.0), 40.0) * 0.8;
-    gl_FragColor = vec4(col, uOpacity);
-  }
-`;
+/** Spiral spacing, shared with the dragon so its tail moves in lockstep with the screens. */
+export const GALLERY_A = 0.78; // angle between screens
+export const GALLERY_H = 1.35; // vertical step between screens
+export const galleryScale = (small: boolean) => (small ? 0.42 : 0.8);
 
 export function createGallery(ctx: LayerCtx, data: PanelData[]): Layer {
   const n = data.length;
-  const A = 0.78; // angle between screens
-  const H = 1.35; // vertical step between screens
+  const A = GALLERY_A;
+  const H = GALLERY_H;
   const R = 3.3; // orbit radius
   const PW = 3.1;
   const PH = 1.94;
@@ -225,33 +193,7 @@ export function createGallery(ctx: LayerCtx, data: PanelData[]): Layer {
     return m;
   });
 
-  // iridescent liquid spine: three ribbons twisting around the axis
-  const spineMat = new ShaderMaterial({
-    uniforms: { ...ctx.glass, uTime: { value: 0 }, uOpacity: { value: 0 } },
-    vertexShader: spineVS,
-    fragmentShader: spineFS,
-    transparent: true,
-    depthWrite: true,
-  });
-  const spineLen = (n + 3) * H;
-  const spine = new Group();
-  const tubes = [0, 1, 2].map((k) => {
-    const pts = Array.from({ length: 160 }, (_, j) => {
-      const t = j / 159;
-      const a = t * Math.PI * 2 * (n * 0.9) + (k * Math.PI * 2) / 3;
-      const rr = 0.26 + 0.08 * Math.sin(t * 40 + k);
-      return new Vector3(Math.cos(a) * rr, 2 * H - t * spineLen, Math.sin(a) * rr);
-    });
-    const tube = new TubeGeometry(new CatmullRomCurve3(pts), 600, 0.075 + k * 0.018, 14, false);
-    const m = new Mesh(tube, spineMat);
-    m.frustumCulled = false;
-    m.renderOrder = 1; // drawn first and writes depth: screens in front cover it, screens behind are hidden
-    spine.add(m);
-    return tube;
-  });
-  group.add(spine);
-
-  const scale = ctx.small ? 0.42 : 0.8;
+  const scale = galleryScale(ctx.small);
   group.scale.setScalar(scale);
   group.visible = false;
   meshes.forEach((m) => (m.renderOrder = 2));
@@ -272,9 +214,6 @@ export function createGallery(ctx: LayerCtx, data: PanelData[]): Layer {
       group.rotation.y = -cur * A;
       group.position.y = cur * H * scale + (1 - pres) * -2.5 + (ctx.small ? 0.35 : 0.15);
       group.rotation.z = 0.05;
-      spine.rotation.y = time * 0.15;
-      spineMat.uniforms.uTime.value = time;
-      spineMat.uniforms.uOpacity.value = pres * 0.95;
       const active = Math.round(cur);
       meshes.forEach((m, i) => {
         const u = (m.material as ShaderMaterial).uniforms;
@@ -292,8 +231,6 @@ export function createGallery(ctx: LayerCtx, data: PanelData[]): Layer {
         mat.uniforms.uMap.value.dispose();
         mat.dispose();
       });
-      tubes.forEach((t) => t.dispose());
-      spineMat.dispose();
       geo.dispose();
       ctx.glassScene.remove(group);
     },

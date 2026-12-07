@@ -59,7 +59,7 @@ export default function Scene() {
       // start drawing once the intro has lifted (or right away on return visits)
       const introDelay = document.documentElement.dataset.intro === 'skip' ? 200 : 2600;
       import('./dragon').then(({ createDragon }) => {
-        if (!cancelled) removeDragon = handle.addLayer((ctx) => createDragon(ctx, { introDelay }));
+        if (!cancelled) removeDragon = handle.addLayer((ctx) => createDragon(ctx, { introDelay, projects: projects.length }));
       });
     }
 

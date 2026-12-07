@@ -56,7 +56,7 @@ export default function Home() {
         </section>
 
         {/* ── Work: pinned 3D gallery (WebGL) or editorial index (fallback) ── */}
-        <section id="work" className="work-sec" data-formation="2" data-dim="0.55" data-place="0,0" aria-labelledby="work-title">
+        <section id="work" className="work-sec" data-formation="2" data-dim="0.18" data-place="0,0" aria-labelledby="work-title">
           <h2 id="work-title" className="sr-only">
             Selected work
           </h2>

@@ -561,6 +561,12 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       renderer.compile(scene, camera);
       renderer.compile(glassScene, camera);
       hidden.forEach((o) => (o.visible = false));
+      // upload textures now too (a first-use upload mid-scroll is a visible hitch)
+      for (const sc of [scene, glassScene])
+        sc.traverse((o) => {
+          const u = ((o as Mesh).material as ShaderMaterial | undefined)?.uniforms;
+          if (u) for (const k in u) if ((u[k].value as Texture)?.isTexture) renderer.initTexture(u[k].value as Texture);
+        });
       return () => {
         const i = layers.indexOf(layer);
         if (i >= 0) layers.splice(i, 1);

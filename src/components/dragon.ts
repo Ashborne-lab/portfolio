@@ -1,12 +1,17 @@
 /**
- * The hero mark: a shadow dragon whose own body forms the ring around the knowledge orb,
- * with the tail peeling away below into a loop. Fully procedural (no model files):
- *  - body: a tube swept along a curve with a tapering radius (neck → body → tail tip)
- *  - head: an extruded side profile (snout, jaw, swept horns) with glowing eyes
- *  - wings: two thin membranes at the shoulders that flap slowly
- *  - spines: instanced cones along the outside of the ring
- * Skin: obsidian scales, iridescent rim light and violet "shadow energy" flowing to the tail.
- * Entrance (anime.js): the body draws itself from head to tail, then the eyes ignite.
+ * The hero mark: a midnight shadow dragon. Its body forms the ring around the knowledge
+ * orb, then its tail descends as one long coil — the column the project screens orbit in
+ * the work gallery. As the page scrolls the dragon rises in lockstep with the screens, so
+ * the camera travels down its body from the hero into the gallery.
+ *
+ * Fully procedural (no model files):
+ *  - body: a tube swept along the curve, radius tapering neck → body → tail tip
+ *  - head: a lofted skull (brow, snout) and a slightly open lower jaw with fangs,
+ *          long swept-back horns, cheek frills, glowing slit-pupil eyes
+ *  - wings: arm + finger bones (swept tubes) with a scalloped, translucent membrane
+ *  - dorsal fin: a scalloped membrane strip along the back
+ * Finish: midnight blue-black scales, violet-blue sheen, cold specular, shadow-energy pulses.
+ * Entrance (anime.js): flips in from edge-on, draws head → tail, wings unfold, eyes ignite.
  */
 import {
   AdditiveBlending,
@@ -15,213 +20,453 @@ import {
   CatmullRomCurve3,
   ConeGeometry,
   DoubleSide,
-  ExtrudeGeometry,
   Group,
-  InstancedMesh,
-  Matrix4,
   Mesh,
   Object3D,
-  Quaternion,
-  Shape,
   ShaderMaterial,
+  Shape,
+  ShapeGeometry,
   SphereGeometry,
+  Vector2,
   Vector3,
 } from 'three';
 import { createTimeline } from 'animejs';
 import type { Layer, LayerCtx } from './field';
+import { GALLERY_A, GALLERY_H, galleryScale } from './gallery';
 
 const R = 1.22; // ring radius
+const COIL_R = 0.36; // radius of the descending coil
+const COIL_TURNS = 10;
+const COIL_DEPTH = 17; // how far the coil descends (world units, before scaling)
+
+/* ── geometry helpers ─────────────────────────────────────────────── */
 
 function bodyCurve() {
   const pts: Vector3[] = [];
-  // the ring: from the neck (top, ~80°) anticlockwise round to the lower right (~330°)
-  for (let a = 80; a <= 330; a += 6) {
+  // the ring: from the neck (top, ~80°) anticlockwise round to the bottom (~300°)
+  for (let a = 80; a <= 300; a += 5) {
     const t = (a * Math.PI) / 180;
-    pts.push(new Vector3(Math.cos(t) * R, Math.sin(t) * R, 0.1 * Math.sin(t * 3)));
+    pts.push(new Vector3(Math.cos(t) * R, Math.sin(t) * R, 0.08 * Math.sin(t * 3)));
   }
-  // the tail: peels away below, crosses under the ring and curls into a loop
-  pts.push(
-    new Vector3(0.82, -1.38, 0.1),
-    new Vector3(0.22, -1.92, 0.16),
-    new Vector3(-0.38, -2.38, 0.06),
-    new Vector3(-0.58, -2.86, -0.08),
-    new Vector3(-0.22, -3.2, -0.14),
-    new Vector3(0.28, -3.02, -0.06),
-    new Vector3(0.34, -2.56, 0.06),
-    new Vector3(-0.02, -2.22, 0.12),
-    new Vector3(-0.52, -2.02, 0.08),
-    new Vector3(-0.98, -2.12, 0.0),
-  );
+  // leaves the ring and settles onto the central axis
+  pts.push(new Vector3(0.5, -1.55, 0.25), new Vector3(0.2, -1.95, COIL_R * 0.9));
+  // the descending coil (the gallery column)
+  const steps = COIL_TURNS * 16;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const a = Math.PI / 2 + t * COIL_TURNS * Math.PI * 2;
+    const rr = COIL_R * (1 - 0.35 * t);
+    pts.push(new Vector3(Math.cos(a) * rr, -2.1 - t * COIL_DEPTH, Math.sin(a) * rr));
+  }
   return new CatmullRomCurve3(pts, false, 'centripetal');
 }
 
-/** body radius along the length s ∈ [0,1] */
+/** body radius along the length s ∈ [0,1] (the ring is the first ~16 % of the length) */
 function radiusAt(s: number) {
-  if (s < 0.05) return 0.08 + (s / 0.05) * 0.035; // neck
-  if (s < 0.5) return 0.115 - (s - 0.05) * 0.04;
-  return Math.max(0.007, 0.097 * Math.pow(1 - (s - 0.5) / 0.5, 1.3)); // tail taper
+  if (s < 0.008) return 0.085 + (s / 0.008) * 0.03; // neck
+  if (s < 0.17) return 0.115;
+  const k = (s - 0.17) / 0.83;
+  return Math.max(0.008, 0.115 * Math.pow(1 - k, 0.9) * (0.75 + 0.25 * (1 - k)));
 }
 
-/** tube with a varying radius; aU = position along the body, aV = around it, aWave = wave direction */
-function sweep(curve: CatmullRomCurve3, segs = 420, radial = 16) {
+type Attr = { pos: number[]; nor: number[]; au: number[]; av: number[]; wave: number[]; idx: number[] };
+const newAttr = (): Attr => ({ pos: [], nor: [], au: [], av: [], wave: [], idx: [] });
+function toGeometry(a: Attr) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(a.pos), 3));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array(a.nor), 3));
+  g.setAttribute('aU', new BufferAttribute(new Float32Array(a.au), 1));
+  g.setAttribute('aV', new BufferAttribute(new Float32Array(a.av), 1));
+  g.setAttribute('aWave', new BufferAttribute(new Float32Array(a.wave), 3));
+  g.setIndex(a.idx);
+  return g;
+}
+function gridIndex(a: Attr, rows: number, cols: number) {
+  for (let i = 0; i < rows; i++)
+    for (let j = 0; j < cols; j++) {
+      const p = i * (cols + 1) + j;
+      const q = p + cols + 1;
+      a.idx.push(p, p + 1, q, q, p + 1, q + 1); // CCW seen from outside
+    }
+}
+
+/** tube along a curve with radius(s); u along, v around; wave = binormal (undulation) */
+function sweep(curve: CatmullRomCurve3, radius: (s: number) => number, segs: number, radial: number) {
+  const a = newAttr();
   const frames = curve.computeFrenetFrames(segs, false);
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const au: number[] = [];
-  const av: number[] = [];
-  const wave: number[] = [];
-  const idx: number[] = [];
   const p = new Vector3();
   for (let i = 0; i <= segs; i++) {
     const s = i / segs;
     curve.getPointAt(s, p);
     const N = frames.normals[i];
     const B = frames.binormals[i];
-    const r = radiusAt(s);
+    const r = radius(s);
     for (let j = 0; j <= radial; j++) {
       const v = (j / radial) * Math.PI * 2;
-      const cx = Math.cos(v);
-      const cy = Math.sin(v);
-      const nx = cx * N.x + cy * B.x;
-      const ny = cx * N.y + cy * B.y;
-      const nz = cx * N.z + cy * B.z;
-      pos.push(p.x + r * nx, p.y + r * ny, p.z + r * nz);
-      nor.push(nx, ny, nz);
-      au.push(s);
-      av.push(j / radial);
-      wave.push(B.x, B.y, B.z);
+      const nx = Math.cos(v) * N.x + Math.sin(v) * B.x;
+      const ny = Math.cos(v) * N.y + Math.sin(v) * B.y;
+      const nz = Math.cos(v) * N.z + Math.sin(v) * B.z;
+      a.pos.push(p.x + r * nx, p.y + r * ny, p.z + r * nz);
+      a.nor.push(nx, ny, nz);
+      a.au.push(s);
+      a.av.push(j / radial);
+      a.wave.push(B.x, B.y, B.z);
     }
   }
+  gridIndex(a, segs, radial);
+  return { attr: a, frames };
+}
+
+/** loft along +x with super-elliptical sections: w (half-width, z), h (half-height, y), cy (centre y) */
+function loftX(len: number, segs: number, radial: number, prof: (t: number) => { w: number; h: number; cy: number }) {
+  const a = newAttr();
+  const e = 2.6; // superellipse exponent: slightly boxy, like a skull
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const { w, h, cy } = prof(t);
+    for (let j = 0; j <= radial; j++) {
+      const ang = (j / radial) * Math.PI * 2;
+      const c = Math.cos(ang);
+      const sn = Math.sin(ang);
+      const z = w * Math.sign(c) * Math.pow(Math.abs(c), 2 / e);
+      const y = cy + h * Math.sign(sn) * Math.pow(Math.abs(sn), 2 / e);
+      const n = new Vector3(0, sn / Math.max(h, 1e-3), c / Math.max(w, 1e-3)).normalize();
+      a.pos.push(t * len, y, z);
+      a.nor.push(n.x, n.y, n.z);
+      a.au.push(0);
+      a.av.push(j / radial);
+      a.wave.push(0, 0, 0);
+    }
+  }
+  // sections run anticlockwise seen from +x; this winding makes the outside the front face
   for (let i = 0; i < segs; i++)
     for (let j = 0; j < radial; j++) {
-      const a = i * (radial + 1) + j;
-      const b = a + radial + 1;
-      // counter-clockwise seen from outside, so the outer surface is the front face
-      idx.push(a, a + 1, b, b, a + 1, b + 1);
+      const p = i * (radial + 1) + j;
+      const q = p + radial + 1;
+      a.idx.push(p, q, p + 1, q, q + 1, p + 1);
     }
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3));
-  g.setAttribute('aU', new BufferAttribute(new Float32Array(au), 1));
-  g.setAttribute('aV', new BufferAttribute(new Float32Array(av), 1));
-  g.setAttribute('aWave', new BufferAttribute(new Float32Array(wave), 3));
-  g.setIndex(idx);
+  return toGeometry(a);
+}
+
+const lerpTable = (t: number, xs: number[], ys: number[]) => {
+  for (let i = 1; i < xs.length; i++)
+    if (t <= xs[i]) {
+      const k = (t - xs[i - 1]) / (xs[i] - xs[i - 1]);
+      return ys[i - 1] + (ys[i] - ys[i - 1]) * (k * k * (3 - 2 * k));
+    }
+  return ys[ys.length - 1];
+};
+
+function flatAttrs(g: BufferGeometry) {
+  const n = g.attributes.position.count;
+  g.setAttribute('aU', new BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('aV', new BufferAttribute(new Float32Array(n).map((_, i) => (i % 19) / 19), 1));
+  g.setAttribute('aWave', new BufferAttribute(new Float32Array(n * 3), 3));
   return g;
 }
 
-/** side profile of the head, facing +x (snout), horns sweeping back */
-function headShape() {
-  const s = new Shape();
-  s.moveTo(-0.02, 0.0);
-  s.lineTo(-0.06, 0.1);
-  s.quadraticCurveTo(-0.22, 0.3, -0.42, 0.36); // long horn
-  s.quadraticCurveTo(-0.18, 0.2, -0.02, 0.13);
-  s.quadraticCurveTo(-0.16, 0.2, -0.3, 0.2); // second horn
-  s.quadraticCurveTo(-0.1, 0.12, 0.06, 0.11);
-  s.quadraticCurveTo(0.16, 0.13, 0.24, 0.1); // brow ridge
-  s.quadraticCurveTo(0.34, 0.08, 0.46, 0.05); // snout
-  s.quadraticCurveTo(0.52, 0.035, 0.53, 0.01); // nose
-  s.lineTo(0.5, -0.005);
-  s.quadraticCurveTo(0.44, -0.03, 0.36, -0.035); // upper jaw
-  s.lineTo(0.18, -0.03); // mouth corner
-  s.lineTo(0.38, -0.075); // lower jaw
-  s.quadraticCurveTo(0.34, -0.11, 0.26, -0.115);
-  s.quadraticCurveTo(0.1, -0.12, 0.02, -0.09); // throat
-  s.lineTo(-0.02, 0.0);
-  return s;
+/** membrane attributes for flat shapes: aU 0 (revealed with the head), aV = distance from the root */
+function membraneAttrs(g: BufferGeometry, reach: number) {
+  const pos = g.attributes.position;
+  const n = pos.count;
+  const av = new Float32Array(n);
+  for (let i = 0; i < n; i++) av[i] = Math.min(1, Math.hypot(pos.getX(i), pos.getY(i)) / reach);
+  g.setAttribute('aU', new BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('aV', new BufferAttribute(av, 1));
+  return g;
 }
 
-function wingShape() {
-  const s = new Shape();
-  s.moveTo(0, 0);
-  s.quadraticCurveTo(0.15, 0.35, 0.05, 0.78); // leading edge to the tip
-  s.quadraticCurveTo(0.12, 0.55, 0.3, 0.52); // scallop 1
-  s.quadraticCurveTo(0.28, 0.4, 0.44, 0.32); // finger
-  s.quadraticCurveTo(0.34, 0.22, 0.46, 0.1); // scallop 2
-  s.quadraticCurveTo(0.24, 0.06, 0.12, -0.02);
-  s.lineTo(0, 0);
-  return s;
-}
+/* ── shaders ───────────────────────────────────────────────────────── */
 
 const skinVS = /* glsl */ `
-  uniform float uTime, uReveal;
+  uniform float uTime;
   attribute float aU; attribute float aV; attribute vec3 aWave;
-  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv; varying vec3 vP;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv;
   void main() {
     vec3 p = position;
-    // tail undulation: a travelling wave that grows towards the tip
-    float amp = 0.075 * smoothstep(0.5, 1.0, aU);
-    p += aWave * sin(aU * 22.0 - uTime * 2.2) * amp;
-    // breathing ripple along the body
-    p += normal * sin(aU * 90.0 - uTime * 3.0) * 0.004 * (1.0 - aU);
+    // a slow travelling wave down the coil; the ring stays still
+    p += aWave * sin(aU * 120.0 - uTime * 1.6) * 0.03 * smoothstep(0.17, 0.3, aU);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vN = normalize(normalMatrix * normal);
     vV = normalize(-mv.xyz);
-    vU = aU; vVv = aV; vP = p;
+    vU = aU; vVv = aV;
     gl_Position = projectionMatrix * mv;
   }
 `;
 
 const skinFS = /* glsl */ `
-  uniform float uTime, uReveal, uOpacity, uEnergy;
-  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv; varying vec3 vP;
+  uniform float uTime, uReveal, uOpacity, uEnergy, uScaleRep;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv;
   vec3 film(float x) { return 0.5 + 0.5 * cos(6.28318 * (x + vec3(0.0, 0.33, 0.67))); }
   void main() {
     if (vU > uReveal) discard;
-    // double-sided parts (wings): light the back face with the flipped normal
     vec3 n = gl_FrontFacing ? vN : -vN;
     float ndv = max(dot(n, vV), 0.0);
-    float fres = pow(1.0 - ndv, 2.6);
     // overlapping scales: offset rows, each scale catches light on its lower edge
-    vec2 sc = vec2(vU * 260.0, vVv * 14.0);
+    vec2 sc = vec2(vU * uScaleRep, vVv * 16.0);
     sc.x += step(1.0, mod(floor(sc.y), 2.0)) * 0.5;
     vec2 f = fract(sc) - 0.5;
-    float scale = smoothstep(0.5, 0.1, length(f * vec2(1.0, 1.4)));
-    float edge = smoothstep(0.32, 0.46, length(f * vec2(1.0, 1.4)));
-    vec3 base = vec3(0.012, 0.016, 0.026) + vec3(0.02, 0.01, 0.04) * scale;
-    // iridescent rim (oil on obsidian)
-    // the rim colour cycles over time (blue → copper → violet → chrome)
-    vec3 iri = mix(film(fres * 1.1 + vU * 0.8 + uTime * 0.11), vec3(0.75, 0.88, 1.0), 0.25);
-    float rim = pow(1.0 - ndv, 3.4);
-    vec3 col = base + iri * (rim * 1.25 + 0.025);
-    // key light glints on scale edges
-    vec3 L = normalize(vec3(-0.5, 0.7, 0.6));
-    float spec = pow(max(dot(reflect(-L, n), vV), 0.0), 36.0);
-    // polished obsidian: a soft environment sheen so the body reads as a solid form
-    col += vec3(0.07, 0.09, 0.13) * pow(1.0 - ndv, 1.4) + vec3(0.05, 0.06, 0.08) * max(n.y, 0.0);
-    col += vec3(0.75, 0.95, 1.0) * spec * (0.25 + edge * 0.9);
-    // shadow energy: violet pulses flowing from head to tail
-    float pulse = smoothstep(0.92, 1.0, sin(vU * 46.0 - uTime * 3.2) * 0.5 + 0.5);
-    col += vec3(0.55, 0.32, 1.0) * pulse * (0.35 + fres) * uEnergy;
-    // drawing front: a bright line where the body is still appearing
-    // (body only: head, wings and spines sit at vU = 0 and must not flash)
-    col += vec3(0.6, 1.0, 0.95) * smoothstep(0.03, 0.0, uReveal - vU) * step(uReveal, 0.999) * step(0.0001, vU) * 1.5;
+    float d = length(f * vec2(1.0, 1.35));
+    float scale = smoothstep(0.5, 0.05, d);
+    float edge = smoothstep(0.3, 0.47, d);
+    // midnight blue-black with a violet cast in the scale centres
+    vec3 col = vec3(0.012, 0.016, 0.045) + vec3(0.03, 0.02, 0.085) * scale;
+    // sheen: violet-blue, strongest towards the silhouette
+    float rim = pow(1.0 - ndv, 2.8);
+    vec3 sheen = mix(vec3(0.16, 0.14, 0.42), vec3(0.18, 0.3, 0.62), 0.5 + 0.5 * sin(uTime * 0.4 + vU * 8.0));
+    col += sheen * rim * 0.6;
+    col += mix(film(rim + vU * 2.0 + uTime * 0.05), vec3(0.55, 0.6, 0.95), 0.7) * pow(1.0 - ndv, 6.0) * 0.4;
+    col += vec3(0.05, 0.06, 0.13) * max(n.y, 0.0);
+    // cold key light glinting on scale edges
+    vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
+    float spec = pow(max(dot(reflect(-L, n), vV), 0.0), 48.0);
+    col += vec3(0.7, 0.82, 1.0) * spec * (0.35 + edge * 1.1);
+    // shadow energy flowing down the body
+    float pulse = smoothstep(0.93, 1.0, sin(vU * 160.0 - uTime * 2.8) * 0.5 + 0.5);
+    col += vec3(0.4, 0.26, 0.95) * pulse * (0.15 + rim * 0.7) * uEnergy * step(0.0001, vU);
+    // drawing front while the body appears (body only)
+    col += vec3(0.55, 0.6, 1.0) * smoothstep(0.012, 0.0, uReveal - vU) * step(uReveal, 0.999) * step(0.0001, vU) * 1.4;
     gl_FragColor = vec4(col, uOpacity);
+  }
+`;
+
+// translucent membrane (wings, fin, frills): dark near the bones, violet where light passes through
+const membraneVS = /* glsl */ `
+  attribute float aU; attribute float aV;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vT; varying vec2 vP;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+    vU = aU; vT = aV; vP = position.xy;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const membraneFS = /* glsl */ `
+  uniform float uTime, uReveal, uOpacity, uEnergy;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vT; varying vec2 vP;
+  void main() {
+    if (vU > uReveal) discard;
+    vec3 n = gl_FrontFacing ? vN : -vN;
+    float ndv = abs(dot(n, vV));
+    // light through the membrane grows towards the outer edge (vT: 0 at the bone, 1 at the edge)
+    float thru = smoothstep(0.25, 1.0, vT);
+    // leathery and dark; light only bleeds through the thin outer membrane
+    vec3 col = mix(vec3(0.008, 0.01, 0.028), vec3(0.09, 0.07, 0.24), thru);
+    col += vec3(0.18, 0.22, 0.55) * pow(1.0 - ndv, 3.0) * 0.3;
+    col += vec3(0.32, 0.22, 0.8) * smoothstep(0.94, 1.0, vT) * 0.25 * uEnergy; // rim glow on the edge
+    gl_FragColor = vec4(col, uOpacity * mix(0.97, 0.8, thru));
   }
 `;
 
 const eyeFS = /* glsl */ `
   uniform float uEyes, uTime, uOpacity;
-  varying vec3 vN; varying vec3 vV;
+  varying vec3 vN; varying vec3 vV; varying vec3 vL;
   void main() {
     float core = pow(max(dot(vN, vV), 0.0), 2.0);
-    float flicker = 0.85 + 0.15 * sin(uTime * 9.0) * sin(uTime * 3.7);
-    vec3 col = mix(vec3(0.45, 0.2, 1.0), vec3(0.85, 1.0, 1.0), core) * (0.6 + 1.6 * core) * flicker;
+    // a vertical slit pupil
+    float slit = smoothstep(0.012, 0.004, abs(vL.x)) * step(abs(vL.y), 0.02);
+    float flicker = 0.88 + 0.12 * sin(uTime * 9.0) * sin(uTime * 3.7);
+    vec3 col = mix(vec3(0.35, 0.25, 1.0), vec3(0.8, 0.95, 1.0), core) * (0.7 + 1.5 * core) * flicker;
+    col = mix(col, vec3(0.0), slit * 0.85);
     gl_FragColor = vec4(col * uEyes, uOpacity);
   }
 `;
 
-const glowFS = /* glsl */ `
-  uniform float uEyes, uOpacity;
-  varying vec2 vUv;
-  void main() {
-    float d = length(vUv - 0.5);
-    float a = smoothstep(0.5, 0.0, d);
-    gl_FragColor = vec4(vec3(0.55, 0.4, 1.0) * a * a * uEyes * uOpacity, 1.0);
-  }
-`;
+/* ── head ─────────────────────────────────────────────────────────── */
 
-export function createDragon(ctx: LayerCtx, opts: { introDelay: number }): Layer {
+const skullW = (t: number) => lerpTable(t, [0, 0.2, 0.42, 0.75, 1], [0.12, 0.135, 0.12, 0.075, 0.035]);
+
+function buildHead(skinMat: ShaderMaterial, memMat: ShaderMaterial, uniforms: Record<string, { value: unknown }>) {
+  const head = new Group();
+  // skull: neck → brow → snout → nose (local +x forward)
+  head.add(
+    new Mesh(
+      loftX(0.68, 40, 22, (t) => ({
+        w: skullW(t),
+        h: lerpTable(t, [0, 0.2, 0.42, 0.75, 1], [0.11, 0.125, 0.1, 0.06, 0.03]),
+        cy: lerpTable(t, [0, 0.3, 0.45, 1], [0.0, 0.04, 0.035, 0.0]),
+      })),
+      skinMat,
+    ),
+  );
+  // lower jaw, slightly open
+  const jaw = new Mesh(
+    loftX(0.6, 30, 18, (t) => ({ w: lerpTable(t, [0, 0.4, 1], [0.1, 0.085, 0.03]), h: lerpTable(t, [0, 0.5, 1], [0.05, 0.035, 0.018]), cy: -0.07 })),
+    skinMat,
+  );
+  jaw.position.set(0.04, 0, 0);
+  jaw.rotation.z = -0.16;
+  head.add(jaw);
+  // teeth along the upper jaw, one long fang each side
+  const tooth = flatAttrs(new ConeGeometry(0.012, 0.05, 5));
+  tooth.rotateX(Math.PI);
+  for (const z of [-1, 1])
+    for (let k = 0; k < 6; k++) {
+      const x = 0.28 + k * 0.06;
+      const m = new Mesh(tooth, skinMat);
+      m.position.set(x, -0.045, z * skullW(x / 0.68) * 0.78);
+      m.scale.setScalar(k === 4 ? 1.8 : 0.9);
+      head.add(m);
+    }
+  // horns: long, swept back, tapering to a point (a main pair and a shorter pair)
+  for (const z of [-1, 1])
+    for (const [len, lift, spread, r0] of [
+      [1, 1, 1, 0.034],
+      [0.62, 0.55, 1.25, 0.022],
+    ] as const) {
+      const c = new CatmullRomCurve3([
+        new Vector3(0.18, 0.09, z * 0.08),
+        new Vector3(0.04, 0.17 * lift, z * 0.1 * spread),
+        new Vector3(-0.2 * len, 0.28 * lift, z * 0.13 * spread),
+        new Vector3(-0.5 * len, 0.32 * lift, z * 0.12 * spread),
+        new Vector3(-0.72 * len, 0.26 * lift, z * 0.1 * spread),
+      ]);
+      const { attr } = sweep(c, (s) => r0 * Math.pow(1 - s, 1.1) + 0.002, 40, 8);
+      attr.au.fill(0);
+      attr.wave.fill(0);
+      head.add(new Mesh(toGeometry(attr), skinMat));
+    }
+  // cheek frills sweeping back from the jaw
+  const frill = new Shape();
+  frill.moveTo(0, 0);
+  frill.lineTo(-0.34, 0.14);
+  frill.quadraticCurveTo(-0.24, 0.04, -0.4, -0.02);
+  frill.quadraticCurveTo(-0.26, -0.05, -0.36, -0.16);
+  frill.quadraticCurveTo(-0.18, -0.1, 0, -0.05);
+  const frillGeo = membraneAttrs(new ShapeGeometry(frill, 12), 0.4);
+  for (const z of [-1, 1]) {
+    const m = new Mesh(frillGeo, memMat);
+    m.position.set(0.1, -0.02, z * 0.11);
+    m.rotation.y = z * -0.35;
+    head.add(m);
+  }
+  // eyes with a slit pupil and a soft glow
+  const eyeMat = new ShaderMaterial({
+    uniforms,
+    vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; varying vec3 vL; void main(){ vL = position; vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: eyeFS,
+    transparent: true,
+  });
+  const glowMat = new ShaderMaterial({
+    uniforms,
+    vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(0.0,0.0,0.0,1.0); mv.xy += (uv - 0.5) * 0.3; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: /* glsl */ `uniform float uEyes, uOpacity; varying vec2 vUv; void main(){ float a = smoothstep(0.5, 0.0, length(vUv - 0.5)); gl_FragColor = vec4(vec3(0.45, 0.35, 1.0) * a * a * uEyes * uOpacity, 1.0); }`,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  });
+  const eyeGeo = new SphereGeometry(0.026, 18, 12);
+  eyeGeo.scale(1.25, 0.85, 1);
+  const quad = new BufferGeometry()
+    .setAttribute('position', new BufferAttribute(new Float32Array(12), 3))
+    .setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2))
+    .setIndex([0, 1, 2, 0, 2, 3]);
+  for (const z of [-1, 1]) {
+    const eye = new Mesh(eyeGeo, eyeMat);
+    eye.position.set(0.3, 0.075, z * 0.108);
+    eye.rotation.y = z * 0.35;
+    head.add(eye);
+    const glow = new Mesh(quad, glowMat);
+    glow.position.copy(eye.position);
+    head.add(glow);
+  }
+  return head;
+}
+
+/* ── wings ─────────────────────────────────────────────────────────── */
+
+function buildWing(skinMat: ShaderMaterial, memMat: ShaderMaterial) {
+  const wing = new Group();
+  // bones in the wing plane (x outward, y up), billowed back in z
+  const shoulder = new Vector3(0, 0, 0);
+  const elbow = new Vector3(0.55, 0.62, -0.05);
+  const wrist = new Vector3(1.05, 0.95, -0.12);
+  const tips = [new Vector3(2.05, 1.35, -0.3), new Vector3(2.15, 0.62, -0.32), new Vector3(1.85, 0.0, -0.28), new Vector3(1.3, -0.42, -0.2)];
+  const bone = (pts: Vector3[], r0: number) => {
+    const { attr } = sweep(new CatmullRomCurve3(pts), (s) => r0 * (1 - 0.75 * s) + 0.004, 32, 8);
+    attr.au.fill(0);
+    attr.wave.fill(0);
+    wing.add(new Mesh(toGeometry(attr), skinMat));
+  };
+  bone([shoulder, new Vector3(0.28, 0.36, -0.02), elbow], 0.045);
+  bone([elbow, new Vector3(0.8, 0.82, -0.09), wrist], 0.035);
+  for (const t of tips) bone([wrist, wrist.clone().lerp(t, 0.5).add(new Vector3(0, 0.06, 0)), t], 0.022);
+  // claw at the wrist
+  const cm = new Mesh(flatAttrs(new ConeGeometry(0.02, 0.12, 6)), skinMat);
+  cm.position.copy(wrist).add(new Vector3(0, 0.07, 0));
+  cm.rotation.z = 0.3;
+  wing.add(cm);
+
+  // membrane: shoulder → arm → scalloped between the finger tips → back to the body
+  const outline: Vector3[] = [shoulder, elbow, wrist, tips[0]];
+  for (let i = 0; i < tips.length - 1; i++) {
+    const a = tips[i];
+    const b = tips[i + 1];
+    for (let k = 1; k < 6; k++) {
+      const t = k / 6;
+      const p = a.clone().lerp(b, t);
+      p.lerp(wrist, Math.sin(t * Math.PI) * 0.32); // the scallop sags towards the wrist
+      outline.push(p);
+    }
+    outline.push(b);
+  }
+  outline.push(new Vector3(0.85, -0.45, -0.12), new Vector3(0.35, -0.22, -0.04));
+  const mem = new ShapeGeometry(new Shape(outline.map((p) => new Vector2(p.x, p.y))), 1);
+  const pos = mem.attributes.position;
+  const n = pos.count;
+  const av = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = Math.hypot(pos.getX(i) - wrist.x, pos.getY(i) - wrist.y);
+    pos.setZ(i, -0.12 - 0.18 * Math.min(1, r / 1.1) - 0.06 * pos.getX(i)); // billow
+    av[i] = Math.min(1, r / 1.15);
+  }
+  mem.computeVertexNormals();
+  mem.setAttribute('aU', new BufferAttribute(new Float32Array(n), 1));
+  mem.setAttribute('aV', new BufferAttribute(av, 1));
+  const memMesh = new Mesh(mem, memMat);
+  memMesh.renderOrder = 1;
+  wing.add(memMesh);
+  return wing;
+}
+
+/* ── dorsal fin ────────────────────────────────────────────────────── */
+
+function buildFin(curve: CatmullRomCurve3, frames: ReturnType<CatmullRomCurve3['computeFrenetFrames']>, segs: number) {
+  const a = newAttr();
+  const p = new Vector3();
+  const s0 = 0.01;
+  const s1 = 0.6;
+  const rows = Math.round(segs * (s1 - s0));
+  for (let i = 0; i <= rows; i++) {
+    const s = s0 + (i / rows) * (s1 - s0);
+    curve.getPointAt(s, p);
+    const k = Math.min(segs, Math.round(s * segs));
+    const out = frames.normals[k].clone().negate(); // away from the centre of curvature
+    const B = frames.binormals[k];
+    const r = radiusAt(s);
+    // scalloped height: a spike every few scales, fading down the tail
+    const spike = 0.55 + 0.45 * Math.pow(Math.abs(Math.sin(s * Math.PI * 140)), 0.6);
+    const h = (s < 0.17 ? 0.2 : 0.2 * Math.pow(1 - (s - 0.17) / 0.43, 1.2)) * spike + 0.01;
+    const base = p.clone().addScaledVector(out, r * 0.75);
+    const top = base.clone().addScaledVector(out, h);
+    for (const [v, q] of [
+      [0, base],
+      [1, top],
+    ] as const) {
+      a.pos.push(q.x, q.y, q.z);
+      a.nor.push(B.x, B.y, B.z);
+      a.au.push(s);
+      a.av.push(v);
+      a.wave.push(B.x, B.y, B.z);
+    }
+  }
+  gridIndex(a, rows, 1);
+  return toGeometry(a);
+}
+
+/* ── the dragon ────────────────────────────────────────────────────── */
+
+export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects: number }): Layer {
   const curve = bodyCurve();
   const anim = { reveal: 0, head: 0, eyes: 0, energy: 0, wings: 0, flip: 1 };
   const uniforms = {
@@ -230,109 +475,76 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number }): Layer
     uOpacity: { value: 1 },
     uEnergy: { value: 0 },
     uEyes: { value: 0 },
+    uScaleRep: { value: 1400 },
   };
-  const skin = (side = false) =>
-    new ShaderMaterial({ uniforms, vertexShader: skinVS, fragmentShader: skinFS, transparent: true, side: side ? DoubleSide : undefined });
+  const skinMat = new ShaderMaterial({ uniforms, vertexShader: skinVS, fragmentShader: skinFS, transparent: true, side: DoubleSide });
+  const memMat = new ShaderMaterial({ uniforms, vertexShader: membraneVS, fragmentShader: membraneFS, transparent: true, side: DoubleSide, depthWrite: false });
 
   const root = new Group();
-  const bodyGeo = sweep(curve);
-  const body = new Mesh(bodyGeo, skin());
-  root.add(body);
-
-  // shared attributes for non-body parts: aU = 0 (always revealed with the head), no wave
-  const flat = (g: BufferGeometry, u = 0) => {
-    const n = g.attributes.position.count;
-    g.setAttribute('aU', new BufferAttribute(new Float32Array(n).fill(u), 1));
-    g.setAttribute('aV', new BufferAttribute(new Float32Array(n).map((_, i) => (i % 17) / 17), 1));
-    g.setAttribute('aWave', new BufferAttribute(new Float32Array(n * 3), 3));
-    return g;
-  };
-
-  // head at the start of the curve, facing away from the body
-  const headGeo = flat(new ExtrudeGeometry(headShape(), { depth: 0.12, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.02, bevelSegments: 3, curveSegments: 18 }));
-  headGeo.translate(0, 0, -0.06);
-  const head = new Group();
-  const headMesh = new Mesh(headGeo, skin());
-  head.add(headMesh);
-  const eyeMat = new ShaderMaterial({
-    uniforms,
-    vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
-    fragmentShader: eyeFS,
-    transparent: true,
-  });
-  const eyeGeo = new SphereGeometry(0.022, 16, 12);
-  const glowMat = new ShaderMaterial({
-    uniforms,
-    vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(0.0,0.0,0.0,1.0); mv.xy += (uv - 0.5) * 0.34; gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: glowFS,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-  });
-  for (const z of [0.085, -0.085]) {
-    const eye = new Mesh(eyeGeo, eyeMat);
-    eye.position.set(0.25, 0.06, z);
-    head.add(eye);
-    const glow = new Mesh(new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 3)).setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2)).setIndex([0, 1, 2, 0, 2, 3]), glowMat);
-    glow.position.copy(eye.position);
-    glow.frustumCulled = false;
-    head.add(glow);
+  const SEGS = 1600;
+  const RADIAL = 16;
+  const { attr: bodyAttr, frames } = sweep(curve, radiusAt, SEGS, RADIAL);
+  // split the body into chunks (copied rows of the same sweep, so there are no seams):
+  // off-screen chunks are culled instead of the whole 20-unit body being drawn every frame
+  const CHUNK = 100;
+  const chunks: Mesh[] = [];
+  for (let r0 = 0; r0 < SEGS; r0 += CHUNK) {
+    const r1 = Math.min(SEGS, r0 + CHUNK);
+    const v0 = r0 * (RADIAL + 1);
+    const v1 = (r1 + 1) * (RADIAL + 1);
+    const part = newAttr();
+    part.pos = bodyAttr.pos.slice(v0 * 3, v1 * 3);
+    part.nor = bodyAttr.nor.slice(v0 * 3, v1 * 3);
+    part.au = bodyAttr.au.slice(v0, v1);
+    part.av = bodyAttr.av.slice(v0, v1);
+    part.wave = bodyAttr.wave.slice(v0 * 3, v1 * 3);
+    gridIndex(part, r1 - r0, RADIAL);
+    const g = toGeometry(part);
+    g.computeBoundingSphere();
+    g.boundingSphere!.radius += 0.1; // room for the wave displacement
+    const m = new Mesh(g, skinMat);
+    m.renderOrder = 1; // before the glass screens, writing depth (screens behind are hidden by it)
+    chunks.push(m);
+    root.add(m);
   }
+  const fin = new Mesh(buildFin(curve, frames, SEGS), memMat);
+  fin.renderOrder = 1;
+  root.add(fin);
+
+  // head at the start of the curve, facing away from the body, roughly upright
+  const head = buildHead(skinMat, memMat, uniforms);
   const start = curve.getPointAt(0);
-  const t0 = curve.getTangentAt(0); // points into the body
-  head.position.copy(start).addScaledVector(t0, -0.02);
-  head.scale.setScalar(1.4);
-  // face away from the body: +x of the profile along -tangent, roughly upright
+  const t0 = curve.getTangentAt(0);
+  head.position.copy(start).addScaledVector(t0, 0.03);
   const ang = Math.atan2(-t0.y, -t0.x);
-  head.rotation.z = ang;
   root.add(head);
 
-  // wings at the shoulders
-  const wingGeo = flat(new ExtrudeGeometry(wingShape(), { depth: 0.008, bevelEnabled: false, curveSegments: 16 }));
-  const shoulder = curve.getPointAt(0.06);
+  // large wings at the shoulders, spreading behind the ring
+  const shoulder = curve.getPointAt(0.012);
   const wings = [1, -1].map((side) => {
     const pivot = new Object3D();
-    pivot.position.copy(shoulder);
-    const m = new Mesh(wingGeo, skin(true));
-    m.scale.setScalar(0.85);
-    m.rotation.z = 0.35;
-    pivot.add(m);
+    pivot.position.copy(shoulder).add(new Vector3(0, 0.12, -0.14));
+    const w = buildWing(skinMat, memMat);
+    w.scale.set(side, 1, 1);
+    pivot.add(w);
     pivot.userData.side = side;
     root.add(pivot);
     return pivot;
   });
 
-  // dorsal spines along the outside of the ring
-  const spineGeo = flat(new ConeGeometry(0.03, 0.14, 5));
-  spineGeo.translate(0, 0.07, 0);
-  const COUNT = 34;
-  const spines = new InstancedMesh(spineGeo, skin(), COUNT);
-  const m4 = new Matrix4();
-  const q = new Quaternion();
-  const up = new Vector3(0, 1, 0);
-  for (let i = 0; i < COUNT; i++) {
-    const s = 0.04 + (i / COUNT) * 0.5;
-    const p = curve.getPointAt(s);
-    const out = new Vector3(p.x, p.y, 0).normalize();
-    q.setFromUnitVectors(up, out);
-    const k = 1 - i / COUNT;
-    m4.compose(p.clone().addScaledVector(out, radiusAt(s) * 0.7), q, new Vector3(1, 0.5 + k * 0.9, 1));
-    spines.setMatrixAt(i, m4);
-  }
-  spines.userData.count = COUNT;
-  root.add(spines);
-
   root.visible = false;
-  ctx.scene.add(root);
+  // geometry moves slightly in the shader: keep culling only for the body chunks (padded bounds)
+  root.traverse((o) => (o.frustumCulled = chunks.includes(o as Mesh)));
+  ctx.glassScene.add(root);
 
-  // entrance: draw the body head → tail, then the head and eyes ignite (anime.js)
+  // entrance (anime.js)
   const tl = createTimeline({ autoplay: false, delay: opts.introDelay })
     .add(anim, { flip: [1, 0], duration: 2200, ease: 'outQuart' }, 0)
-    .add(anim, { head: [0, 1], duration: 900, ease: 'outBack' }, 0)
-    .add(anim, { reveal: [0, 1], duration: 2400, ease: 'inOutQuart' }, 200)
-    .add(anim, { wings: [0, 1], duration: 1400, ease: 'outElastic(1, .7)' }, 700)
-    .add(anim, { eyes: [0, 1], duration: 500, ease: 'outExpo' }, 1900)
-    .add(anim, { energy: [0, 1], duration: 1200, ease: 'outQuad' }, 2200);
+    .add(anim, { head: [0, 1], duration: 1000, ease: 'outBack' }, 0)
+    .add(anim, { reveal: [0, 1], duration: 3600, ease: 'inOutCubic' }, 250)
+    .add(anim, { wings: [0, 1], duration: 1800, ease: 'outElastic(1, .75)' }, 600)
+    .add(anim, { eyes: [0, 1], duration: 500, ease: 'outExpo' }, 1600)
+    .add(anim, { energy: [0, 1], duration: 1400, ease: 'outQuad' }, 2000);
   if (ctx.reducedMotion) Object.assign(anim, { reveal: 1, head: 1, eyes: 1, energy: 1, wings: 1, flip: 0 });
   else tl.play();
 
@@ -343,43 +555,58 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number }): Layer
   };
   window.addEventListener('pointermove', onMove, { passive: true });
 
+  const gScale = galleryScale(ctx.small);
+  const dScale = ctx.small ? 0.5 : 0.8;
   return {
-    update(dt, time) {
-      const h = ctx.hero;
-      root.visible = h.weight > 0.01;
+    update(_dt, time) {
+      // scroll mapping: the dragon rises at the same rate as the gallery screens, so the
+      // coil the screens orbit is the dragon's own tail
+      const y = window.scrollY;
+      const vh = window.innerHeight;
+      const track = document.getElementById('work-track');
+      let rate = 0.0013;
+      let vis = 1;
+      let galleryTurn = 0;
+      if (track && track.offsetParent !== null) {
+        const r = track.getBoundingClientRect();
+        const top = r.top + y;
+        const scrollable = Math.max(1, r.height - vh);
+        rate = ((opts.projects - 1) * GALLERY_H * gScale) / scrollable;
+        vis = 1 - Math.min(1, Math.max(0, (y - top - scrollable) / (vh * 0.6)));
+        galleryTurn = -Math.min(1, Math.max(0, (y - top) / scrollable)) * (opts.projects - 1) * GALLERY_A;
+      } else {
+        vis = 1 - Math.min(1, y / vh);
+      }
+      root.visible = vis > 0.01;
       if (!root.visible) return;
-      // scrolling out of the hero: the mark sinks and tilts back
-      const sc = Math.min(1.5, window.scrollY / window.innerHeight);
-      root.position.set(h.x, h.y + 0.22 - sc * 1.1, 0);
-      root.scale.setScalar(0.8);
-      // flips in from edge-on, then keeps turning slowly so its depth shows
-      root.rotation.y = anim.flip * 1.5 + Math.sin(time * 0.32) * 0.42 + pointer.x * 0.12 + sc * 0.6;
-      root.rotation.x = -pointer.y * 0.06 + sc * 0.45;
+      const hero = 1 - Math.min(1, y / vh);
+      root.scale.setScalar(dScale);
+      root.position.set(ctx.hero.x * hero, -0.28 + y * rate, 0);
+      // flips in from edge-on, turns slowly, follows the pointer; in the gallery it turns with the screens
+      root.rotation.y = anim.flip * 1.5 + Math.sin(time * 0.3) * 0.3 * hero + pointer.x * 0.1 + galleryTurn;
+      root.rotation.x = -pointer.y * 0.05;
       uniforms.uTime.value = time;
       uniforms.uReveal.value = anim.reveal;
       uniforms.uEyes.value = anim.eyes;
       uniforms.uEnergy.value = anim.energy;
-      uniforms.uOpacity.value = Math.min(1, h.weight * 1.4);
-      head.scale.setScalar(1.4 * anim.head);
-      // the head turns a little towards the pointer and bobs
-      head.rotation.y = pointer.x * 0.25;
-      head.rotation.z = ang + Math.sin(time * 1.3) * 0.04 + pointer.y * 0.08;
+      uniforms.uOpacity.value = vis;
+      head.scale.setScalar(1.9 * anim.head);
+      head.rotation.set(pointer.y * 0.08, pointer.x * 0.25, ang + Math.sin(time * 1.1) * 0.035);
       for (const w of wings) {
         const side = w.userData.side as number;
-        w.rotation.set(0, side > 0 ? 0.5 : Math.PI - 0.5, Math.sin(time * 2.1) * 0.22 * anim.wings - 0.3);
-        w.scale.setScalar(anim.wings);
+        // slow, heavy wingbeat; wings angled back so they frame the ring
+        const beat = Math.sin(time * 1.25) * 0.28 * anim.wings;
+        w.rotation.set(0.1, side * -0.6, side * (beat + 0.12));
+        w.scale.setScalar(0.85 * Math.max(0.001, anim.wings));
       }
-      spines.visible = anim.reveal > 0.15;
     },
     dispose() {
       tl.pause();
       window.removeEventListener('pointermove', onMove);
-      ctx.scene.remove(root);
-      [bodyGeo, headGeo, eyeGeo, wingGeo, spineGeo].forEach((g) => g.dispose());
-      root.traverse((o) => {
-        const m = (o as Mesh).material as ShaderMaterial | undefined;
-        m?.dispose?.();
-      });
+      ctx.glassScene.remove(root);
+      root.traverse((o) => (o as Mesh).geometry?.dispose?.());
+      skinMat.dispose();
+      memMat.dispose();
     },
   };
 }
