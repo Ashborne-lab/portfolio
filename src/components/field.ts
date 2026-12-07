@@ -31,6 +31,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { BLIT_FS, COPY_FS, FULLSCREEN_VS, SWIRL_FS, createOrb } from './glass';
+import { workPresence } from './work-progress';
 
 export type Layer = { update(dt: number, time: number): void; dispose(): void };
 
@@ -128,7 +129,7 @@ function build(N: number) {
     const y = 1 - (2 * (i + 0.5)) / N;
     const rad = Math.sqrt(1 - y * y);
     const a = ((i + 0.5) / N) * turns * Math.PI * 2;
-    const R = 1.12 + (r() - 0.5) * 0.05;
+    const R = 0.78 + (r() - 0.5) * 0.04;
     F[3][i * 3] = Math.cos(a) * rad * R;
     F[3][i * 3 + 1] = y * R;
     F[3][i * 3 + 2] = Math.sin(a) * rad * R;
@@ -215,26 +216,37 @@ const linesFS = /* glsl */ `
   }
 `;
 
-// dust: colourful motes that swirl around the vertical axis and fly towards the camera as
-// the page scrolls (the "dive"); size and softness grow away from the focal plane (bokeh)
+// dust, two populations (aSeed < 0.3 → ambient, else vortex):
+//  · ambient: sparse fine motes over the whole scene that drift and fly towards the camera
+//    as the page scrolls (the "dive"), with a soft depth-of-field bokeh
+//  · vortex: a dense, colourful swirl around the gallery spine, shown only in the gallery
 const dustVS = /* glsl */ `
-  uniform float uTime, uDim, uScroll;
+  uniform float uTime, uDim, uScroll, uVortex;
   attribute float aSeed;
   varying float vA; varying float vRing; varying vec3 vCol;
   void main() {
     vec3 p = position;
-    float r = length(p.xz) + 0.4;
-    float a = atan(p.z, p.x) + uTime * (0.05 + 0.25 / r) + uScroll * 0.0006 / r;
-    p.xz = vec2(cos(a), sin(a)) * (r - 0.4);
-    p.y = mod(p.y + uTime * (0.04 + aSeed * 0.06) + 5.0, 10.0) - 5.0;
-    p.z = mod(p.z + uScroll * 0.0032 + 9.0, 12.0) - 9.0;
+    bool amb = aSeed < 0.3;
+    float r = length(p.xz);
+    float spin = amb ? 0.02 : 0.08 + 0.55 / (r + 0.35);
+    float a = atan(p.z, p.x) + uTime * spin + (amb ? 0.0 : uScroll * 0.0009 / (r + 0.3));
+    p.xz = vec2(cos(a), sin(a)) * r;
+    p.y = mod(p.y + uTime * (amb ? 0.05 : 0.12 + aSeed * 0.1) + 5.0, 10.0) - 5.0;
+    if (amb) p.z = mod(p.z + uScroll * 0.0028 + 9.0, 12.0) - 9.0;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     float blur = clamp(abs(-mv.z - 6.0) / 3.5, 0.0, 1.0);
-    gl_PointSize = (2.2 + blur * 30.0 * (0.35 + aSeed)) * (6.0 / max(-mv.z, 0.5)) * DPR;
-    vA = mix(0.85, 0.12, blur) * (0.45 + 0.55 * uDim) * smoothstep(0.2, 1.2, -mv.z);
-    vRing = blur;
     float k = fract(aSeed * 7.13);
-    vCol = k < 0.25 ? vec3(0.95, 0.45, 0.78) : k < 0.45 ? vec3(0.62, 0.52, 1.0) : k < 0.7 ? vec3(0.40, 0.95, 0.85) : k < 0.88 ? vec3(0.85, 0.86, 0.42) : vec3(1.0, 0.78, 0.40);
+    if (amb) {
+      gl_PointSize = (1.6 + blur * 18.0 * k) * (6.0 / max(-mv.z, 0.5)) * DPR;
+      vA = mix(0.55, 0.06, blur) * (0.5 + 0.5 * uDim);
+      vCol = k < 0.6 ? vec3(0.78, 0.84, 0.45) : vec3(0.55, 0.90, 0.84);
+    } else {
+      gl_PointSize = (2.0 + blur * 10.0 * k + 2.0 * k) * (6.0 / max(-mv.z, 0.5)) * DPR;
+      vA = mix(0.9, 0.2, blur) * uVortex;
+      vCol = k < 0.3 ? vec3(0.95, 0.42, 0.75) : k < 0.55 ? vec3(0.60, 0.50, 1.0) : k < 0.8 ? vec3(0.38, 0.92, 0.85) : vec3(0.95, 0.80, 0.42);
+    }
+    vA *= smoothstep(0.2, 1.2, -mv.z);
+    vRing = blur;
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -275,6 +287,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     uPulse: { value: opts.reducedMotion ? 0 : 1 },
     uAspect: { value: 1 },
     uScroll: { value: 0 },
+    uVortex: { value: 0 },
     uPointer: { value: new Vector2(10, 10) },
   };
   const mat = (vs: string, fs: string) =>
@@ -309,13 +322,22 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const lines = new LineSegments(lg, lm);
 
   // dust
-  const M = small ? 320 : 900;
+  const M = small ? 360 : 1000;
   const r = rng(99);
   const dp = new Float32Array(M * 3);
-  for (let i = 0; i < M; i++) dp.set([(r() - 0.5) * 16, (r() - 0.5) * 10, -9 + r() * 12], i * 3);
+  const dseed = new Float32Array(M).map(() => r());
+  for (let i = 0; i < M; i++) {
+    if (dseed[i] < 0.3) dp.set([(r() - 0.5) * 16, (r() - 0.5) * 10, -9 + r() * 12], i * 3);
+    else {
+      // cylinder around the spine, denser near the axis
+      const rad = 0.5 + Math.pow(r(), 1.6) * 2.4;
+      const ang = r() * Math.PI * 2;
+      dp.set([Math.cos(ang) * rad, (r() - 0.5) * 10, Math.sin(ang) * rad], i * 3);
+    }
+  }
   const dg = new BufferGeometry();
   dg.setAttribute('position', new BufferAttribute(dp, 3));
-  dg.setAttribute('aSeed', new BufferAttribute(new Float32Array(M).map(() => r()), 1));
+  dg.setAttribute('aSeed', new BufferAttribute(dseed, 1));
   const dm = mat(dustVS, dustFS);
   const dust = new Points(dg, dm);
 
@@ -443,6 +465,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     swirl.uniforms.uHue.value += (Math.min(1, m / 2) - swirl.uniforms.uHue.value) * ease;
     blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, uniforms.uDim.value * 1.3);
 
+    uniforms.uVortex.value = workPresence();
     for (const l of layers) l.update(dt, t);
 
     renderer.setRenderTarget(bgRT);

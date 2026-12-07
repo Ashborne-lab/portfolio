@@ -35,35 +35,23 @@ export const SWIRL_FS = /* glsl */ `
   ${NOISE}
   mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
   void main() {
-    vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0) * 1.7;
-    float t = uTime * 0.035 + uScroll * 0.00018;
-    // whirlpool: rotation grows towards the centre and turns with time + scroll
-    float r = length(p);
-    p = rot(1.6 / (r + 0.55) + t * 2.0) * p;
-    vec2 q = vec2(fbm(p + t), fbm(p + vec2(5.2, 1.3) - t));
-    vec2 w = vec2(fbm(p + 3.2 * q + vec2(1.7, 9.2) + t * 1.4), fbm(p + 3.2 * q + vec2(8.3, 2.8) - t));
-    float f = fbm(p + 3.0 * w);
+    // Calm stage: a near-black base lit by large, soft washes at the edges.
+    // A slow, low-contrast swirl of haze moves through it (barely there).
+    vec2 uv = vUv;
+    vec2 p = (uv - 0.5) * vec2(uAspect, 1.0);
+    float t = uTime * 0.025 + uScroll * 0.00012;
+    vec2 q = rot(0.8 / (length(p) + 0.6) + t) * p * 1.6;
+    float haze = fbm(q * 1.3 + vec2(t, -t) + fbm(q * 2.0 - t));
 
-    vec3 base = vec3(0.016, 0.028, 0.036);
-    vec3 teal = vec3(0.06, 0.42, 0.40);
-    vec3 violet = vec3(0.28, 0.14, 0.58);
-    vec3 magenta = vec3(0.52, 0.10, 0.38);
-    vec3 gold = vec3(0.62, 0.48, 0.16);
-    // section tint rotates which colour leads
-    teal = mix(teal, violet, uHue * 0.35);
-    vec3 col = base;
-    col = mix(col, teal, smoothstep(0.35, 0.95, f) * 0.62);
-    col = mix(col, violet, clamp(length(q) - 0.35, 0.0, 1.0) * 0.55);
-    col = mix(col, magenta, smoothstep(0.55, 1.05, w.x) * smoothstep(0.4, 0.9, f) * 0.45);
-    col += gold * pow(clamp(f, 0.0, 1.0), 5.0) * 0.55;
-    // thin bright filaments where the warp folds
-    col += vec3(0.5, 0.9, 0.95) * smoothstep(0.012, 0.0, abs(f - 0.62)) * 0.12;
-    // light washes like a stage: teal top-left, violet bottom-left
-    vec2 s = vUv;
-    col += vec3(0.05, 0.30, 0.28) * smoothstep(0.75, 0.0, length(s - vec2(0.02, 0.98))) * 0.55;
-    col += vec3(0.22, 0.10, 0.42) * smoothstep(0.7, 0.0, length(s - vec2(0.0, 0.02))) * 0.5;
-    // vignette keeps the centre readable and the edges deep
-    col *= mix(0.35, 1.0, smoothstep(1.25, 0.25, length((vUv - 0.5) * vec2(uAspect, 1.0))));
+    vec3 col = vec3(0.018, 0.032, 0.040);
+    // washes: their colour drifts with the section (uHue 0 → 1)
+    vec3 tl = mix(vec3(0.10, 0.42, 0.40), vec3(0.14, 0.30, 0.48), uHue);
+    vec3 bl = mix(vec3(0.22, 0.13, 0.42), vec3(0.34, 0.14, 0.40), uHue);
+    vec3 br = vec3(0.10, 0.16, 0.30);
+    col += tl * pow(smoothstep(0.95, 0.0, length((uv - vec2(-0.02, 1.02)) * vec2(uAspect * 0.8, 1.0))), 1.6) * 0.85;
+    col += bl * pow(smoothstep(0.9, 0.0, length((uv - vec2(-0.02, -0.04)) * vec2(uAspect * 0.8, 1.0))), 1.7) * 0.75;
+    col += br * pow(smoothstep(0.8, 0.0, length((uv - vec2(1.05, 0.3)) * vec2(uAspect * 0.8, 1.0))), 2.0) * 0.4;
+    col *= 0.86 + haze * 0.28;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -103,18 +91,15 @@ export const GLASS_LIB = /* glsl */ `
   vec3 thinFilm(float x) { return 0.5 + 0.5 * cos(6.28318 * (x + vec3(0.0, 0.33, 0.67))); }
 `;
 
-/** A liquid-glass orb (hero + contact): the thread sphere sits inside it, refracted. */
+/** A clear glass orb (hero + contact): the thread sphere sits inside it, refracted. */
 export function createOrb(shared: { tScene: { value: Texture | null }; uRes: { value: Vector2 } }) {
   const mat = new ShaderMaterial({
     uniforms: { ...shared, uTime: { value: 0 }, uOpacity: { value: 0 } },
     vertexShader: /* glsl */ `
-      uniform float uTime;
       varying vec3 vN; varying vec3 vV; varying vec3 vW;
       void main() {
-        // slow liquid wobble of the surface
-        vec3 p = position + normal * 0.035 * sin(position.y * 3.0 + uTime * 0.9) * cos(position.x * 2.6 - uTime * 0.7);
-        vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vW = p;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vW = position;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
@@ -122,22 +107,27 @@ export function createOrb(shared: { tScene: { value: Texture | null }; uRes: { v
       varying vec3 vN; varying vec3 vV; varying vec3 vW;
       ${GLASS_LIB}
       void main() {
-        float fres = pow(1.0 - max(dot(vN, vV), 0.0), 2.2);
-        vec2 ripple = vec2(fbm(vW.xy * 2.0 + uTime * 0.15), fbm(vW.yz * 2.0 - uTime * 0.12)) - 0.5;
-        vec3 col = refractScene(-vN.xy * (0.35 + fres) + ripple * 0.25, 0.09, 2.5);
-        col *= vec3(0.86, 1.0, 0.98);
-        vec3 film = mix(thinFilm(fres * 1.4 + vW.y * 0.25 + uTime * 0.03), vec3(0.85, 0.92, 0.96), 0.4);
-        col += film * fres * 0.6;
-        // two soft highlights
-        vec3 L = normalize(vec3(-0.5, 0.7, 0.6));
-        col += vec3(1.0) * pow(max(dot(reflect(-L, vN), vV), 0.0), 60.0) * 0.9;
-        col += vec3(0.6, 0.9, 1.0) * pow(max(dot(reflect(-normalize(vec3(0.6, -0.4, 0.5)), vN), vV), 0.0), 24.0) * 0.25;
+        float ndv = max(dot(vN, vV), 0.0);
+        float fres = pow(1.0 - ndv, 3.0);
+        // clear centre (slight magnification), strong bending at the silhouette
+        vec3 col = refractScene(-vN.xy * (0.15 + 2.2 * fres), 0.06, 0.0);
+        col = mix(col, col * vec3(0.92, 1.0, 1.0), 0.5);
+        // iridescence only at grazing angles, mostly silver
+        vec3 film = mix(thinFilm(fres * 1.2 + vW.y * 0.15 + uTime * 0.02), vec3(0.9, 0.95, 1.0), 0.55);
+        col += film * pow(1.0 - ndv, 5.0) * 0.9;
+        // crisp studio highlights
+        vec3 L1 = normalize(vec3(-0.55, 0.65, 0.55));
+        vec3 L2 = normalize(vec3(0.7, -0.3, 0.6));
+        col += vec3(1.0) * pow(max(dot(reflect(-L1, vN), vV), 0.0), 140.0) * 1.2;
+        col += vec3(0.75, 0.95, 1.0) * pow(max(dot(reflect(-L2, vN), vV), 0.0), 40.0) * 0.18;
+        // thin bright rim
+        col += vec3(0.85, 1.0, 1.0) * smoothstep(0.12, 0.0, ndv) * 0.35;
         gl_FragColor = vec4(col, uOpacity);
       }`,
     transparent: true,
     depthWrite: false,
   });
-  const mesh = new Mesh(new SphereGeometry(1.42, 96, 64), mat);
+  const mesh = new Mesh(new SphereGeometry(1.08, 96, 64), mat);
   mesh.frustumCulled = false;
   return mesh;
 }

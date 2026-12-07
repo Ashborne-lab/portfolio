@@ -34,13 +34,16 @@ export default function Guide() {
   const btnRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
+  // remember what opened the guide, and return focus there on close
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
+    opener.current = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpen(false);
-        btnRef.current?.focus();
+        opener.current?.focus();
       }
     };
     document.addEventListener('keydown', onKey);

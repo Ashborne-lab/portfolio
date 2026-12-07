@@ -158,9 +158,10 @@ test('keyboard: skip link, focus styles and the guide dialog', async ({ page, is
   await expect(skip).toBeInViewport();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/#main$/);
-  // guide: open, ask, close with Escape and return focus
-  const toggle = page.getByRole('button', { name: 'Ask the archive' });
-  await toggle.focus();
+  // guide: open from the contact section's button, ask, close with Escape and return focus
+  const opener = page.getByRole('button', { name: '→ Ask the archive' });
+  await opener.scrollIntoViewIfNeeded();
+  await opener.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', { name: /Ask about/ })).toBeFocused();
   await page.keyboard.type('What has he contributed to Kubeflow?');
@@ -171,9 +172,7 @@ test('keyboard: skip link, focus styles and the guide dialog', async ({ page, is
   await expect(page.locator('.guide-a').last()).toContainText('only answer from what is published');
   await page.keyboard.press('Escape');
   await expect(page.locator('#guide-panel')).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Ask the archive' })).toBeFocused();
-  // the page itself must not have been scrolled by the guide
-  expect(await page.evaluate(() => window.scrollY)).toBeLessThan(1200);
+  await expect(opener).toBeFocused();
 });
 
 test('reduced motion: no intro and all content visible', async ({ browser }) => {
@@ -239,7 +238,7 @@ test('links: contact, CV and external links are well-formed', async ({ page }) =
   await skipIntro(page);
   await page.goto('/');
   await expect(page.locator(`.contact a[href="mailto:${profile.email}"]`).first()).toBeVisible();
-  const cv = page.locator('.hero-cta a').nth(1);
+  const cv = page.locator('.statement-links a').nth(1);
   if (profile.cv) await expect(cv).toHaveAttribute('href', profile.cv);
   else await expect(cv).toHaveAttribute('href', /^mailto:.*subject=CV/);
   const ext = await page.locator('a[href^="http"]').evaluateAll((as) =>

@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { scramble } from './scramble';
+import { initMarble } from './marble';
 
 /**
  * Adds .is-in to [data-reveal] elements as they enter the viewport (CSS does the motion),
@@ -12,6 +13,7 @@ export default function Reveal() {
   const pathname = usePathname();
   useEffect(() => {
     document.documentElement.classList.add('js');
+    initMarble();
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {

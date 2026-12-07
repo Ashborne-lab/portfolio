@@ -41,11 +41,10 @@ export const profile = {
   scholar: 'https://scholar.google.com/citations?user=J8bn5ZQAAAAJ&hl=en',
   /** Put your CV at /public/Shivam_Kumar_CV.pdf and set this to '/Shivam_Kumar_CV.pdf'. */
   cv: null as string | null,
-  /** Set NEXT_PUBLIC_SITE_URL at build time once the domain is known (used for canonical URLs, sitemap, OG). */
-  siteUrl: process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000',
+  /** Canonical domain (canonical URLs, sitemap, robots, Open Graph). NEXT_PUBLIC_SITE_URL overrides it, e.g. for previews. */
+  siteUrl: process.env.NEXT_PUBLIC_SITE_URL || 'https://shivam.codes',
   missing: [
     'CV PDF (profile.cv)',
-    'Production domain (NEXT_PUBLIC_SITE_URL)',
     'Current city / time zone (optional, useful for remote roles)',
   ],
 };

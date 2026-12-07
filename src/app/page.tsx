@@ -4,6 +4,7 @@ import Intro from '@/components/Intro';
 import WorkIndex from '@/components/WorkIndex';
 import WorkGallery from '@/components/WorkGallery';
 import CopyEmail from '@/components/CopyEmail';
+import AskButton from '@/components/AskButton';
 import { ExtLink, MediaSlot, Missing, SectionHead, Status } from '@/components/bits';
 import {
   contributions,
@@ -25,74 +26,33 @@ export default function Home() {
     <>
       <Intro />
       <main id="main" tabIndex={-1}>
-        {/* ── Hero: the object + scroll cue ─────────────────── */}
-        <section id="home" className="hero" data-formation="3" data-dim="0.85" data-place="0,-0.3" aria-label="Introduction">
+        {/* ── Hero: the object + scroll cue (nothing else) ─── */}
+        <section id="home" className="hero" data-formation="3" data-dim="0.7" data-place="0,-0.15" aria-label="Introduction">
           <span id="top" />
           <p className="hud hero-scroll" aria-hidden="true">
             Scroll down
           </p>
-          <div className="hero-corner hero-corner-l">
-            <p className="hud">{profile.positioning.join(' — ')}</p>
-            <p className="hud muted hint-desk">Move your cursor — the graph responds like a query</p>
-          </div>
-          <div className="hero-corner hero-corner-r">
-            <p className="hud">
-              {education.school} · Class of {education.graduation}
-            </p>
-          </div>
         </section>
 
         {/* ── Statement ─────────────────────────────────────── */}
-        <section id="intro" className="statement" data-formation="0" data-dim="0.6" data-place="0.4,0" aria-labelledby="hero-title">
-          <h1 id="hero-title" className="statement-title rgb" data-reveal>
+        <section id="intro" className="statement" data-formation="0" data-dim="0.26" data-place="0.8,0" aria-labelledby="hero-title">
+          <h1 id="hero-title" className="statement-title" data-reveal>
             <span className="line">Engineering</span> <span className="line">intelligence</span> <span className="line">into real&#8209;world</span>{' '}
             <span className="line">systems.</span>
           </h1>
           <div className="statement-copy" data-reveal>
-            <p className="hud accent">{profile.name}</p>
-            <p className="hud-p">{profile.intro}</p>
-            <ul className="hud-list" aria-label="Focus areas">
-              {profile.focus.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-            <div className="hero-cta">
-              <a className="btn btn-primary hud" href="#work">
-                Explore my work ↓
+            <p className="hud-p">
+              {profile.role} · {education.school}, {education.graduation}
+            </p>
+            <p className="hud-p">I build agentic AI systems, knowledge-grounded applications and reliable software infrastructure.</p>
+            <p className="hud-p">Research, open source and products built for real users.</p>
+            <p className="statement-links hud">
+              <a href="#work">→ Explore my work</a>
+              <a href={cvHref} {...(profile.cv ? { download: true } : {})}>
+                {profile.cv ? '→ Download CV' : '→ Request CV'}
               </a>
-              <a className="btn hud" href={cvHref} {...(profile.cv ? { download: true } : {})}>
-                {profile.cv ? 'Download CV' : 'Request CV'}
-              </a>
-              <ExtLink className="btn-text hud" href={profile.github}>
-                GitHub ↗
-              </ExtLink>
-              <ExtLink className="btn-text hud" href={profile.linkedin}>
-                LinkedIn ↗
-              </ExtLink>
-            </div>
+            </p>
           </div>
-          <dl className="hero-index" data-reveal>
-            <div>
-              <dt className="hud">Now</dt>
-              <dd>Agentic AI intern at {experience[0].org}</dd>
-            </div>
-            <div>
-              <dt className="hud">Open source</dt>
-              <dd>
-                Kubeflow — {merged.length} merged PR, {contributions.length - merged.length} open
-              </dd>
-            </div>
-            <div>
-              <dt className="hud">Research</dt>
-              <dd>1 conference paper (TIBS 2026) · 1 arXiv preprint</dd>
-            </div>
-            <div>
-              <dt className="hud">Education</dt>
-              <dd>
-                MUJ · CGPA {education.cgpa.split(' ')[0]} · Class of {education.graduation}
-              </dd>
-            </div>
-          </dl>
         </section>
 
         {/* ── Work: pinned 3D gallery (WebGL) or editorial index (fallback) ── */}
@@ -104,7 +64,7 @@ export default function Home() {
             <WorkGallery projects={projects} />
           </div>
           <div className="work-flat section">
-            <SectionHead index="01" kicker="Selected work" title={<span data-scramble>Systems, papers &amp; products</span>}>
+            <SectionHead index="01" kicker="Selected work" title={<span>Systems, papers &amp; products</span>}>
               <p>Seven pieces of work, each with a case study: the problem, my role, the decisions and the evidence.</p>
             </SectionHead>
             <WorkIndex projects={projects} />
@@ -112,8 +72,8 @@ export default function Home() {
         </section>
 
         {/* ── Research ─────────────────────────────────────── */}
-        <section id="research" className="section" data-formation="2" data-dim="0.35" data-place="3.4,0" aria-labelledby="research-title">
-          <SectionHead index="02" kicker="Research archive" title={<span id="research-title" data-scramble>Research</span>}>
+        <section id="research" className="section" data-formation="2" data-dim="0.14" data-place="3.6,0" aria-labelledby="research-title">
+          <SectionHead index="02" kicker="Research archive" title={<span id="research-title">Research</span>}>
             <p>Each entry states its exact publication status. Metrics and bibliographic details appear only once verified.</p>
           </SectionHead>
           <div className="papers">
@@ -187,8 +147,8 @@ export default function Home() {
         </section>
 
         {/* ── Open source ──────────────────────────────────── */}
-        <section id="open-source" className="section" data-formation="2" data-dim="0.35" data-place="3.4,0" aria-labelledby="oss-title">
-          <SectionHead index="03" kicker="Open source" title={<span id="oss-title" data-scramble>Upstream, in the open</span>}>
+        <section id="open-source" className="section" data-formation="2" data-dim="0.14" data-place="3.6,0" aria-labelledby="oss-title">
+          <SectionHead index="03" kicker="Open source" title={<span id="oss-title">Upstream, in the open</span>}>
             <p>Contributions to Kubeflow, the open-source ML platform on Kubernetes. Statuses come from GitHub; the timeline grows from one data file.</p>
           </SectionHead>
           <ol className="timeline">
@@ -267,8 +227,8 @@ export default function Home() {
         </section>
 
         {/* ── Experience ───────────────────────────────────── */}
-        <section id="experience" className="section" data-formation="1" data-dim="0.3" data-place="0,0" aria-labelledby="exp-title">
-          <SectionHead index="04" kicker="Experience" title={<span id="exp-title" data-scramble>Professional experience</span>} />
+        <section id="experience" className="section" data-formation="1" data-dim="0.12" data-place="0,0" aria-labelledby="exp-title">
+          <SectionHead index="04" kicker="Experience" title={<span id="exp-title">Professional experience</span>} />
           <div className="exps">
             {experience.map((e) => (
               <article key={e.org} className="exp glass" data-reveal>
@@ -297,8 +257,8 @@ export default function Home() {
         </section>
 
         {/* ── Ventures ─────────────────────────────────────── */}
-        <section id="ventures" className="section" data-formation="1" data-dim="0.3" data-place="0,0" aria-labelledby="ventures-title">
-          <SectionHead index="05" kicker="Ventures" title={<span id="ventures-title" data-scramble>Building as a founder</span>}>
+        <section id="ventures" className="section" data-formation="1" data-dim="0.12" data-place="0,0" aria-labelledby="ventures-title">
+          <SectionHead index="05" kicker="Ventures" title={<span id="ventures-title">Building as a founder</span>}>
             <p>Founder experience, separate from employment: products I co-founded and engineer.</p>
           </SectionHead>
           <div className="ventures">
@@ -344,8 +304,8 @@ export default function Home() {
         </section>
 
         {/* ── About ────────────────────────────────────────── */}
-        <section id="about" className="section about" data-formation="0" data-dim="0.35" data-place="2.6,0" aria-labelledby="about-title">
-          <SectionHead index="06" kicker="About" title={<span id="about-title" data-scramble>Useful, reliable, scalable.</span>} />
+        <section id="about" className="section about" data-formation="0" data-dim="0.2" data-place="2.8,0" aria-labelledby="about-title">
+          <SectionHead index="06" kicker="About" title={<span id="about-title">Useful, reliable, scalable.</span>} />
           <div className="about-grid">
             <figure className="portrait" data-reveal>
               <Image src="/shivam-kumar.webp" alt="Portrait of Shivam Kumar, smiling, outdoors on a hilltop" width={800} height={986} sizes="(max-width: 900px) 80vw, 360px" />
@@ -358,6 +318,20 @@ export default function Home() {
                 as a founder.
               </p>
               <dl className="meta about-meta">
+                <div>
+                  <dt className="hud">Now</dt>
+                  <dd>Agentic AI intern at {experience[0].org}</dd>
+                </div>
+                <div>
+                  <dt className="hud">Open source</dt>
+                  <dd>
+                    Kubeflow — {merged.length} merged PR, {contributions.length - merged.length} open
+                  </dd>
+                </div>
+                <div>
+                  <dt className="hud">Research</dt>
+                  <dd>1 conference paper (TIBS 2026) · 1 arXiv preprint</dd>
+                </div>
                 <div>
                   <dt className="hud">Education</dt>
                   <dd>
@@ -390,7 +364,7 @@ export default function Home() {
         </section>
 
         {/* ── Contact ──────────────────────────────────────── */}
-        <section id="contact" className="contact" data-formation="3" data-dim="0.55" data-place="2.7,0" aria-labelledby="contact-title">
+        <section id="contact" className="contact" data-formation="3" data-dim="0.6" data-place="2.6,0" aria-labelledby="contact-title">
           <p className="hud sec-kicker">
             <span>07</span> / Contact
           </p>
@@ -425,6 +399,7 @@ export default function Home() {
               </a>
             </li>
           </ul>
+          <AskButton />
           <Missing items={profile.missing} />
           <footer className="footer hud">
             <span>
