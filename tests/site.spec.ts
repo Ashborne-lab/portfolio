@@ -132,6 +132,22 @@ test('deep links land on their section even after the 3D gallery loads', async (
   await expect(page.locator('#research .sec-title')).toBeInViewport();
 });
 
+test('inertial wheel scroll eases to its target (desktop)', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'inertial scroll is off for touch');
+  await skipIntro(page);
+  await page.goto('/');
+  await page.waitForTimeout(800);
+  await page.mouse.move(700, 450);
+  await page.mouse.wheel(0, 800);
+  await page.waitForTimeout(120);
+  const mid = await page.evaluate(() => window.scrollY);
+  await page.waitForTimeout(1600);
+  const end = await page.evaluate(() => window.scrollY);
+  expect(mid).toBeGreaterThan(0);
+  expect(mid).toBeLessThan(800); // still easing, not a jump
+  expect(Math.abs(end - 800)).toBeLessThan(4);
+});
+
 test('keyboard: skip link, focus styles and the guide dialog', async ({ page, isMobile }) => {
   test.skip(isMobile, 'keyboard test runs on desktop');
   await skipIntro(page);

@@ -4,6 +4,7 @@ import Nav from '@/components/Nav';
 import Scene from '@/components/Scene';
 import Guide from '@/components/Guide';
 import Reveal from '@/components/Reveal';
+import SmoothScroll from '@/components/SmoothScroll';
 import { education, profile } from '@/content/site';
 import './globals.css';
 
@@ -63,6 +64,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
         <Guide />
         <Reveal />
+        <SmoothScroll />
       </body>
     </html>
   );

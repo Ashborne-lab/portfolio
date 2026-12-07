@@ -466,6 +466,17 @@ main { position: relative; }
 .pipeline-s { font: 500 13px/1.3 var(--display); text-transform: uppercase; letter-spacing: 0.06em; max-width: 14ch; }
 .pipeline figcaption { color: var(--muted); margin-top: 12px; font-size: 10px; }
 
+/* ── media slots (fill later) ───────────────────────────────── */
+.media { margin: 0; border-radius: 18px; overflow: hidden; position: relative; background: linear-gradient(160deg, rgba(116, 240, 221, 0.06), rgba(168, 155, 255, 0.05)); border: 1px solid var(--line); }
+.media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-empty { border: 1px dashed rgba(116, 240, 221, 0.35); display: grid; place-items: center; }
+.media-empty::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, transparent 0 14px, rgba(116, 240, 221, 0.035) 14px 15px); }
+.media figcaption { position: relative; display: grid; gap: 6px; justify-items: center; text-align: center; padding: 16px; color: var(--muted); font-size: 11px; }
+.media figcaption code { font: 11px ui-monospace, monospace; color: var(--violet); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
+.media-grid { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: auto auto; gap: 14px; margin-bottom: 32px; }
+.media-grid .media:first-child { grid-row: span 2; aspect-ratio: auto !important; min-height: 100%; }
+@media (max-width: 700px) { .media-grid { grid-template-columns: 1fr; } .media-grid .media:first-child { grid-row: auto; aspect-ratio: 16 / 10 !important; } }
+
 /* ── motion preferences ──────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

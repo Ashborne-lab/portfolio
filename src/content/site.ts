@@ -451,6 +451,10 @@ export type Project = {
   results?: string[];
   links: Link[];
   researchId?: string;
+  /** Cover image for the 3D gallery screen, e.g. '/work/revok/cover.jpg' (put files in /public). Empty → a cover slot is shown. */
+  cover?: string;
+  /** Screenshots / figures for the case study, e.g. ['/work/revok/01.jpg']. Empty slots are shown as boxes to fill. */
+  media?: string[];
   missing: string[];
 };
 

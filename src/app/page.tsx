@@ -4,7 +4,7 @@ import Intro from '@/components/Intro';
 import WorkIndex from '@/components/WorkIndex';
 import WorkGallery from '@/components/WorkGallery';
 import CopyEmail from '@/components/CopyEmail';
-import { ExtLink, Missing, SectionHead, Status } from '@/components/bits';
+import { ExtLink, MediaSlot, Missing, SectionHead, Status } from '@/components/bits';
 import {
   contributions,
   education,
@@ -304,6 +304,11 @@ export default function Home() {
           <div className="ventures">
             {ventures.map((v) => (
               <article key={v.id} className="venture glass" data-reveal>
+                <MediaSlot
+                  src={projects.find((x) => x.slug === v.id)?.cover}
+                  alt={`${v.name ?? v.category} — product screenshot`}
+                  path={`/public/work/${v.id}/cover.jpg`}
+                />
                 <p className="hud venture-n">
                   <span className="accent">{v.index}</span> · {v.category} · {v.role}
                 </p>

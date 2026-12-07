@@ -32,6 +32,24 @@ export function Pipeline({ steps, label }: { steps: string[]; label: string }) {
   );
 }
 
+/** Image box: shows the image when `src` is set, otherwise an empty slot naming the file to add. */
+export function MediaSlot({ src, alt, path, ratio = '16 / 10' }: { src?: string; alt: string; path: string; ratio?: string }) {
+  return (
+    <figure className={`media ${src ? '' : 'media-empty'}`} style={{ aspectRatio: ratio }}>
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={alt} loading="lazy" />
+      ) : (
+        <figcaption className="hud">
+          <span className="accent">Image slot</span>
+          <span>{alt}</span>
+          <code>{path}</code>
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
 export function Status({ value }: { value: string }) {
   const tone = /merged|published/i.test(value) ? 'solid' : /open|preprint|presented|forthcoming/i.test(value) ? 'line' : 'muted';
   return <span className={`status status-${tone} hud`}>{value}</span>;

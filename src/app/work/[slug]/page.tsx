@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ExtLink, Missing, Pipeline, Status } from '@/components/bits';
+import { ExtLink, MediaSlot, Missing, Pipeline, Status } from '@/components/bits';
 import { contributions, experience, profile, projects, research, ventures } from '@/content/site';
 
 export const dynamicParams = false;
@@ -134,6 +134,16 @@ export default async function CaseStudy({ params }: Props) {
         </aside>
 
         <article className="cs-body">
+          <div className="media-grid" data-reveal>
+            {[0, 1, 2].map((k) => (
+              <MediaSlot
+                key={k}
+                src={(p.media ?? [])[k]}
+                alt={k === 0 ? `${p.title} — main screenshot` : `${p.title} — screenshot ${k + 1}`}
+                path={`/public/work/${p.slug}/0${k + 1}.jpg`}
+              />
+            ))}
+          </div>
           {p.pipeline && <Pipeline steps={p.pipeline} label={`${p.title} — system overview`} />}
           <Block title="Problem" text={p.problem} />
           <Block title="Context" text={p.context} />

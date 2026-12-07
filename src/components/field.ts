@@ -18,22 +18,32 @@ import {
   Camera,
   Group,
   LineSegments,
+  Mesh,
+  NoBlending,
   PerspectiveCamera,
+  PlaneGeometry,
   Points,
   Scene,
   ShaderMaterial,
+  Texture,
   Vector2,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
+import { BLIT_FS, COPY_FS, FULLSCREEN_VS, SWIRL_FS, createOrb } from './glass';
 
 export type Layer = { update(dt: number, time: number): void; dispose(): void };
+
+/** Uniforms shared by every glass material: the rendered scene behind the glass. */
+export type GlassShared = { tScene: { value: Texture | null }; uRes: { value: Vector2 } };
+export type LayerCtx = { scene: Scene; glassScene: Scene; glass: GlassShared; camera: Camera; small: boolean; reducedMotion: boolean };
 
 export type FieldHandle = {
   setFormation(f: number): void;
   setDim(d: number): void;
   setPlace(x: number, y: number): void;
   /** Returns a function that removes and disposes the layer. */
-  addLayer(make: (ctx: { scene: Scene; camera: Camera; small: boolean; reducedMotion: boolean }) => Layer): () => void;
+  addLayer(make: (ctx: LayerCtx) => Layer): () => void;
   dispose(): void;
 };
 
@@ -205,21 +215,26 @@ const linesFS = /* glsl */ `
   }
 `;
 
-// dust: soft discs whose size and softness grow with distance from the focal plane
+// dust: colourful motes that swirl around the vertical axis and fly towards the camera as
+// the page scrolls (the "dive"); size and softness grow away from the focal plane (bokeh)
 const dustVS = /* glsl */ `
-  uniform float uTime, uDim;
+  uniform float uTime, uDim, uScroll;
   attribute float aSeed;
   varying float vA; varying float vRing; varying vec3 vCol;
   void main() {
     vec3 p = position;
-    p.y = mod(p.y + uTime * (0.05 + aSeed * 0.08) + 5.0, 10.0) - 5.0;
-    p.x += sin(uTime * 0.2 + aSeed * 30.0) * 0.15;
+    float r = length(p.xz) + 0.4;
+    float a = atan(p.z, p.x) + uTime * (0.05 + 0.25 / r) + uScroll * 0.0006 / r;
+    p.xz = vec2(cos(a), sin(a)) * (r - 0.4);
+    p.y = mod(p.y + uTime * (0.04 + aSeed * 0.06) + 5.0, 10.0) - 5.0;
+    p.z = mod(p.z + uScroll * 0.0032 + 9.0, 12.0) - 9.0;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float blur = clamp(abs(-mv.z - 6.5) / 4.0, 0.0, 1.0);
-    gl_PointSize = (2.5 + blur * 26.0 * (0.4 + aSeed)) * (6.0 / -mv.z) * DPR;
-    vA = mix(0.75, 0.10, blur) * (0.35 + 0.65 * uDim);
+    float blur = clamp(abs(-mv.z - 6.0) / 3.5, 0.0, 1.0);
+    gl_PointSize = (2.2 + blur * 30.0 * (0.35 + aSeed)) * (6.0 / max(-mv.z, 0.5)) * DPR;
+    vA = mix(0.85, 0.12, blur) * (0.45 + 0.55 * uDim) * smoothstep(0.2, 1.2, -mv.z);
     vRing = blur;
-    vCol = mix(vec3(0.78, 0.86, 0.52), vec3(0.45, 0.85, 0.85), step(0.6, aSeed));
+    float k = fract(aSeed * 7.13);
+    vCol = k < 0.25 ? vec3(0.95, 0.45, 0.78) : k < 0.45 ? vec3(0.62, 0.52, 1.0) : k < 0.7 ? vec3(0.40, 0.95, 0.85) : k < 0.88 ? vec3(0.85, 0.86, 0.42) : vec3(1.0, 0.78, 0.40);
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -259,6 +274,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     uDim: { value: 1 },
     uPulse: { value: opts.reducedMotion ? 0 : 1 },
     uAspect: { value: 1 },
+    uScroll: { value: 0 },
     uPointer: { value: new Vector2(10, 10) },
   };
   const mat = (vs: string, fs: string) =>
@@ -293,10 +309,10 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const lines = new LineSegments(lg, lm);
 
   // dust
-  const M = small ? 220 : 520;
+  const M = small ? 320 : 900;
   const r = rng(99);
   const dp = new Float32Array(M * 3);
-  for (let i = 0; i < M; i++) dp.set([(r() - 0.5) * 16, (r() - 0.5) * 10, -6 + r() * 9.5], i * 3);
+  for (let i = 0; i < M; i++) dp.set([(r() - 0.5) * 16, (r() - 0.5) * 10, -9 + r() * 12], i * 3);
   const dg = new BufferGeometry();
   dg.setAttribute('position', new BufferAttribute(dp, 3));
   dg.setAttribute('aSeed', new BufferAttribute(new Float32Array(M).map(() => r()), 1));
@@ -313,6 +329,45 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const camera = new PerspectiveCamera(42, 1, 0.1, 60);
   camera.position.set(0, 0, 7.2);
 
+  // swirl background → 1/3-resolution target, blitted behind everything
+  const quad = new PlaneGeometry(2, 2);
+  const bgRT = new WebGLRenderTarget(4, 4);
+  const swirl = new ShaderMaterial({
+    uniforms: { uTime: uniforms.uTime, uScroll: uniforms.uScroll, uAspect: uniforms.uAspect, uHue: { value: 0 } },
+    vertexShader: FULLSCREEN_VS,
+    fragmentShader: SWIRL_FS,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const bgScene = new Scene();
+  const swirlMesh = new Mesh(quad, swirl);
+  swirlMesh.frustumCulled = false;
+  bgScene.add(swirlMesh);
+  const blit = new ShaderMaterial({
+    uniforms: { tMap: { value: bgRT.texture }, uBg: { value: 1 } },
+    vertexShader: FULLSCREEN_VS,
+    fragmentShader: BLIT_FS,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const blitMesh = new Mesh(quad, blit);
+  blitMesh.frustumCulled = false;
+  blitMesh.renderOrder = -10;
+  scene.add(blitMesh);
+
+  // glass pass: the scene is rendered to sceneRT, copied to the screen, then glass
+  // materials draw on top while sampling sceneRT (refraction)
+  const sceneRT = new WebGLRenderTarget(4, 4);
+  const glass: GlassShared = { tScene: { value: sceneRT.texture }, uRes: { value: new Vector2(1, 1) } };
+  const glassScene = new Scene();
+  const copy = new ShaderMaterial({ uniforms: { tMap: { value: sceneRT.texture } }, vertexShader: FULLSCREEN_VS, fragmentShader: COPY_FS, depthTest: false, depthWrite: false, blending: NoBlending });
+  const copyScene = new Scene();
+  const copyMesh = new Mesh(quad, copy);
+  copyMesh.frustumCulled = false;
+  copyScene.add(copyMesh);
+  const orb = createOrb(glass);
+  glassScene.add(orb);
+
   let target = 3;
   let dimTarget = 1;
   const place = new Vector2(0, 0);
@@ -320,12 +375,16 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const pointer = new Vector2(10, 10);
   const pointerTarget = new Vector2(10, 10);
   let scrollY = window.scrollY;
+  uniforms.uScroll.value = scrollY;
   const layers: Layer[] = [];
 
   const resize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
     renderer.setSize(w, h, false);
+    bgRT.setSize(Math.ceil((w * dpr) / 3), Math.ceil((h * dpr) / 3));
+    sceneRT.setSize(Math.floor(w * dpr), Math.floor(h * dpr));
+    glass.uRes.value.set(Math.floor(w * dpr), Math.floor(h * dpr));
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     uniforms.uAspect.value = w / h;
@@ -335,7 +394,10 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     pointerTarget.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
   };
   const onLeave = () => pointerTarget.set(10, 10);
-  const onScroll = () => (scrollY = window.scrollY);
+  const onScroll = () => {
+    scrollY = window.scrollY;
+    uniforms.uScroll.value = scrollY;
+  };
   resize();
   window.addEventListener('resize', resize);
   window.addEventListener('pointermove', onMove, { passive: true });
@@ -371,8 +433,33 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       camera.position.y += (pointer.y * 0.15 - camera.position.y) * ease;
       camera.lookAt(0, 0, 0);
     }
+    // the orb wraps the thread sphere while the field is in its "resolved" formation
+    const orbOn = Math.max(0, Math.min(1, (m - 2.4) / 0.6));
+    orb.visible = orbOn > 0.01;
+    orb.position.copy(group.position);
+    orb.rotation.y = t * 0.1;
+    (orb.material as ShaderMaterial).uniforms.uOpacity.value = orbOn * Math.min(1, uniforms.uDim.value * 1.4);
+    (orb.material as ShaderMaterial).uniforms.uTime.value = t;
+    swirl.uniforms.uHue.value += (Math.min(1, m / 2) - swirl.uniforms.uHue.value) * ease;
+    blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, uniforms.uDim.value * 1.3);
+
     for (const l of layers) l.update(dt, t);
-    renderer.render(scene, camera);
+
+    renderer.setRenderTarget(bgRT);
+    renderer.render(bgScene, camera);
+    const glassOn = glassScene.children.some((c) => c.visible);
+    if (glassOn) {
+      renderer.setRenderTarget(sceneRT);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      renderer.render(copyScene, camera);
+      renderer.autoClear = false;
+      renderer.render(glassScene, camera);
+      renderer.autoClear = true;
+    } else {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    }
 
     const settled =
       Math.abs(target - uniforms.uMorph.value) < 0.001 &&
@@ -418,7 +505,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       wake();
     },
     addLayer(make) {
-      const layer = make({ scene, camera, small, reducedMotion: opts.reducedMotion });
+      const layer = make({ scene, glassScene, glass, camera, small, reducedMotion: opts.reducedMotion });
       layers.push(layer);
       wake();
       return () => {
@@ -438,8 +525,10 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       window.removeEventListener('scroll', wake);
       window.removeEventListener('pointermove', wake);
       window.removeEventListener('resize', wake);
-      [pg, lg, dg].forEach((g) => g.dispose());
-      [pm, lm, dm].forEach((m) => m.dispose());
+      [pg, lg, dg, quad, orb.geometry].forEach((g) => g.dispose());
+      [pm, lm, dm, swirl, blit, copy, orb.material as ShaderMaterial].forEach((m) => m.dispose());
+      bgRT.dispose();
+      sceneRT.dispose();
       renderer.dispose();
     },
   };

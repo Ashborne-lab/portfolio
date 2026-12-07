@@ -40,6 +40,14 @@ The build output is plain static files — no Node server in production.
 `npm run build` runs `scripts/flatten-rsc.mjs` afterwards. It works around a Next 16 static-export layout
 mismatch that otherwise makes link prefetches 404. Delete it once Next writes those files itself.
 
+## Add images
+
+Every place that shows imagery has an empty **image slot** until you fill it:
+
+- Gallery screen covers: put `public/work/<slug>/cover.jpg` (1600×1000) and set `cover: '/work/<slug>/cover.jpg'` on the project in `site.ts`.
+- Case-study screenshots: `public/work/<slug>/01.jpg … 03.jpg`, then `media: ['/work/<slug>/01.jpg', …]`.
+- Venture cards use the project's `cover`.
+
 ## Edit content
 
 Everything lives in `src/content/site.ts`: profile and links, education, research, open-source
@@ -60,7 +68,9 @@ src/
     globals.css            the whole visual system
   components/
     field.ts               three.js scene: N nodes × 4 GPU-morphed formations, dust bokeh, pointer "query", edge packets
-    gallery.ts             project screens orbiting the helix spine (canvas-drawn from site.ts), scroll-driven
+    glass.ts               swirl background shader + liquid-glass refraction (scene → render target → glass pass)
+    gallery.ts             liquid-glass project screens orbiting an iridescent spine, scroll-driven; cover slots
+    SmoothScroll.tsx       inertial wheel scrolling on top of native scroll (off for touch / reduced motion)
     WorkGallery.tsx        HUD over the pinned gallery: filters, "Ask me anything…", project index, details
     Scene.tsx              lazy-loads field.ts when idle; binds sections (data-formation / data-dim / data-place)
     Intro.tsx              glyph-dome loader with counter and burst; scramble.ts: decode text effect
