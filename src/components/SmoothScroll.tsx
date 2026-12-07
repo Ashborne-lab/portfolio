@@ -21,7 +21,12 @@ export default function SmoothScroll() {
     const max = () => document.documentElement.scrollHeight - window.innerHeight;
     const go = (y: number) => window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
 
-    const off = onFrame((dt) => {
+    // use real elapsed time (the shared ticker caps dt at 50 ms for the 3D scene; on a slow
+    // machine that would make the scroll converge late)
+    let lastNow = performance.now();
+    const off = onFrame((_dt, now) => {
+      const dt = Math.min(0.25, (now - lastNow) / 1000);
+      lastNow = now;
       if (!moving) return;
       cur += (target - cur) * (1 - Math.exp(-LAMBDA * dt));
       if (Math.abs(target - cur) < 0.3) {
