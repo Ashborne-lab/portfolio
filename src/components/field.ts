@@ -19,6 +19,7 @@ import {
   Group,
   LineSegments,
   Mesh,
+  Object3D,
   NoBlending,
   PerspectiveCamera,
   PlaneGeometry,
@@ -38,7 +39,9 @@ export type Layer = { update(dt: number, time: number): void; dispose(): void };
 
 /** Uniforms shared by every glass material: the rendered scene behind the glass. */
 export type GlassShared = { tScene: { value: Texture | null }; uRes: { value: Vector2 } };
-export type LayerCtx = { scene: Scene; glassScene: Scene; glass: GlassShared; camera: Camera; small: boolean; reducedMotion: boolean };
+/** Where the hero mark is: how much of the "resolved" formation shows, and its placement. */
+export type HeroState = { weight: number; x: number; y: number };
+export type LayerCtx = { scene: Scene; glassScene: Scene; glass: GlassShared; camera: Camera; small: boolean; reducedMotion: boolean; hero: HeroState };
 
 export type FieldHandle = {
   /** Sections with data-formation / data-dim / data-place drive the scene by scroll position. */
@@ -129,7 +132,7 @@ function build(N: number) {
     const y = 1 - (2 * (i + 0.5)) / N;
     const rad = Math.sqrt(1 - y * y);
     const a = ((i + 0.5) / N) * turns * Math.PI * 2;
-    const R = 0.78 + (r() - 0.5) * 0.04;
+    const R = 0.5 + (r() - 0.5) * 0.03;
     F[3][i * 3] = Math.cos(a) * rad * R;
     F[3][i * 3 + 1] = y * R;
     F[3][i * 3 + 2] = Math.sin(a) * rad * R;
@@ -222,7 +225,7 @@ const dustVS = /* glsl */ `
   varying float vA; varying float vRing; varying vec3 vCol;
   void main() {
     vec3 p = position;
-    bool amb = aSeed < 0.3;
+    bool amb = aSeed < 0.45;
     float r = length(p.xz);
     float spin = amb ? 0.02 : 0.08 + 0.55 / (r + 0.35);
     float a = atan(p.z, p.x) + uTime * spin + (amb ? 0.0 : uScroll * 0.0009 / (r + 0.3));
@@ -233,16 +236,22 @@ const dustVS = /* glsl */ `
     float blur = clamp(abs(-mv.z - 6.0) / 3.5, 0.0, 1.0);
     float k = fract(aSeed * 7.13);
     if (amb) {
-      gl_PointSize = (1.6 + blur * 18.0 * k) * (6.0 / max(-mv.z, 0.5)) * uDpr;
-      vA = mix(0.55, 0.06, blur) * (0.5 + 0.5 * uDim);
-      vCol = k < 0.6 ? vec3(0.78, 0.84, 0.45) : vec3(0.55, 0.90, 0.84);
+      // bubbles: varied sizes, a few large out-of-focus discs, random sparkle flashes,
+      // and one shared colour wave so every shade shifts in sync
+      float tw = pow(0.5 + 0.5 * sin(uTime * (1.1 + k * 2.6) + aSeed * 90.0), 16.0);
+      float big = step(0.84, k);
+      gl_PointSize = (2.0 + k * 4.5 + big * (10.0 + 22.0 * blur) + tw * 7.0) * (6.0 / max(-mv.z, 0.5)) * uDpr;
+      vA = (mix(0.8, 0.2, blur) * (big > 0.5 ? 0.55 : 1.0) + tw * 0.9) * (0.55 + 0.45 * uDim);
+      float hue = fract(aSeed * 0.22 + uTime * 0.045 + p.y * 0.025);
+      vCol = 0.64 + 0.32 * cos(6.28318 * (hue + vec3(0.0, 0.16, 0.42)));
+      vCol = mix(vCol, vec3(1.0), tw * 0.6);
     } else {
       gl_PointSize = (2.0 + blur * 10.0 * k + 2.0 * k) * (6.0 / max(-mv.z, 0.5)) * uDpr;
       vA = mix(0.9, 0.2, blur) * uVortex;
       vCol = k < 0.3 ? vec3(0.95, 0.42, 0.75) : k < 0.55 ? vec3(0.60, 0.50, 1.0) : k < 0.8 ? vec3(0.38, 0.92, 0.85) : vec3(0.95, 0.80, 0.42);
     }
     vA *= smoothstep(0.2, 1.2, -mv.z);
-    vRing = blur;
+    vRing = amb ? max(blur, step(0.84, k) * 0.85) : blur;
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -321,12 +330,13 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const lines = new LineSegments(lg, lm);
 
   // dust
-  const M = small ? 360 : 1000;
+  const M = small ? 420 : 1200;
   const r = rng(99);
   const dp = new Float32Array(M * 3);
   const dseed = new Float32Array(M).map(() => r());
   for (let i = 0; i < M; i++) {
-    if (dseed[i] < 0.3) dp.set([(r() - 0.5) * 16, (r() - 0.5) * 10, -9 + r() * 12], i * 3);
+    // ambient bubbles: wide, but denser in the lower half (they rise around the hero mark)
+    if (dseed[i] < 0.45) dp.set([(r() - 0.5) * 11, -5 + Math.pow(r(), 1.5) * 9, -6 + r() * 8.5], i * 3);
     else {
       // cylinder around the spine, denser near the axis
       const rad = 0.5 + Math.pow(r(), 1.6) * 2.4;
@@ -392,6 +402,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const pointer = new Vector2(10, 10);
   const pointerTarget = new Vector2(10, 10);
   const layers: Layer[] = [];
+  const hero: HeroState = { weight: 1, x: 0, y: 0 };
 
   /* ── scene state as a pure function of the scroll position ──────────────
      Each section has a "hold" zone where its formation / dim / placement are exact;
@@ -495,6 +506,9 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     swirl.uniforms.uHue.value = Math.min(1, (state.from + (state.to - state.from) * state.t) / 2);
     blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, state.dim * 1.3);
     uniforms.uVortex.value = workPresence();
+    hero.weight = orbOn;
+    hero.x = group.position.x;
+    hero.y = group.position.y;
     for (const l of layers) l.update(dt, t);
 
     // reduced motion: nothing animates on its own, so only draw when something changed
@@ -538,8 +552,15 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       measure();
     },
     addLayer(make) {
-      const layer = make({ scene, glassScene, glass, camera, small, reducedMotion: opts.reducedMotion });
+      const layer = make({ scene, glassScene, glass, camera, small, reducedMotion: opts.reducedMotion, hero });
       layers.push(layer);
+      // compile the new shaders now (hidden behind the intro on a first visit) rather than
+      // on the first frame they draw, which would hitch mid-scroll
+      const hidden: Object3D[] = [];
+      for (const sc of [scene, glassScene]) sc.traverse((o) => { if (!o.visible) { o.visible = true; hidden.push(o); } });
+      renderer.compile(scene, camera);
+      renderer.compile(glassScene, camera);
+      hidden.forEach((o) => (o.visible = false));
       return () => {
         const i = layers.indexOf(layer);
         if (i >= 0) layers.splice(i, 1);

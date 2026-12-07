@@ -118,8 +118,8 @@ export function createOrb(shared: { tScene: { value: Texture | null }; uRes: { v
         vec3 col = refractScene(-vN.xy * (0.15 + 2.2 * fres), 0.06, 0.0);
         col = mix(col, col * vec3(0.92, 1.0, 1.0), 0.5);
         // iridescence only at grazing angles, mostly silver
-        vec3 film = mix(thinFilm(fres * 1.2 + vW.y * 0.15 + uTime * 0.02), vec3(0.9, 0.95, 1.0), 0.55);
-        col += film * pow(1.0 - ndv, 5.0) * 0.9;
+        vec3 film = mix(thinFilm(fres * 1.2 + vW.y * 0.15 + uTime * 0.02), vec3(0.9, 0.95, 1.0), 0.75);
+        col += film * pow(1.0 - ndv, 6.0) * 0.6;
         // crisp studio highlights
         vec3 L1 = normalize(vec3(-0.55, 0.65, 0.55));
         vec3 L2 = normalize(vec3(0.7, -0.3, 0.6));
@@ -132,7 +132,7 @@ export function createOrb(shared: { tScene: { value: Texture | null }; uRes: { v
     transparent: true,
     depthWrite: false,
   });
-  const mesh = new Mesh(new SphereGeometry(1.08, 96, 64), mat);
+  const mesh = new Mesh(new SphereGeometry(0.72, 96, 64), mat);
   mesh.frustumCulled = false;
   return mesh;
 }

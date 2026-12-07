@@ -27,7 +27,7 @@ export default function Home() {
       <Intro />
       <main id="main" tabIndex={-1}>
         {/* ── Hero: the object + scroll cue (nothing else) ─── */}
-        <section id="home" className="hero" data-formation="3" data-dim="0.7" data-place="0,-0.15" aria-label="Introduction">
+        <section id="home" className="hero" data-formation="3" data-dim="0.45" data-place="0,-0.15" aria-label="Introduction">
           <span id="top" />
           <p className="hud hero-scroll" aria-hidden="true">
             Scroll down

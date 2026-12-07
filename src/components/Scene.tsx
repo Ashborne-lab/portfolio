@@ -53,6 +53,16 @@ export default function Scene() {
     // sections drive the scene by scroll position (see field.ts: setSections)
     handle.setSections([...document.querySelectorAll<HTMLElement>('[data-formation]')]);
 
+    // the hero mark: a shadow dragon coiled around the knowledge orb (home page only)
+    let removeDragon: (() => void) | null = null;
+    if (document.getElementById('home')) {
+      // start drawing once the intro has lifted (or right away on return visits)
+      const introDelay = document.documentElement.dataset.intro === 'skip' ? 200 : 2600;
+      import('./dragon').then(({ createDragon }) => {
+        if (!cancelled) removeDragon = handle.addLayer((ctx) => createDragon(ctx, { introDelay }));
+      });
+    }
+
     if (document.getElementById('work-track')) {
       (async () => {
         const font = getComputedStyle(document.documentElement).getPropertyValue('--f-display').trim();
@@ -65,6 +75,7 @@ export default function Scene() {
       cancelled = true;
       handle.setSections([]);
       removeGallery?.();
+      removeDragon?.();
     };
   }, [handle, pathname]);
 
