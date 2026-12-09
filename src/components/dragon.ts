@@ -216,7 +216,8 @@ const PERTURB = /* glsl */ `
 
 const skinFS = /* glsl */ `
   uniform float uTime, uReveal, uOpacity, uEnergy, uNormalStrength;
-  uniform sampler2D tScaleN, tScaleC, tScaleR;
+  uniform sampler2D tScaleN, tScaleC, tScaleR, tScaleE;
+  uniform float uHasE;
   varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv; varying vec2 vUv; varying vec3 vVP;
   ${PERTURB}
   vec3 film(float x) { return 0.5 + 0.5 * cos(6.28318 * (x + vec3(0.0, 0.33, 0.67))); }
@@ -230,9 +231,9 @@ const skinFS = /* glsl */ `
     vec3 albedo = texture2D(tScaleC, vUv).rgb;
     float rough = texture2D(tScaleR, vUv).r;
     // midnight base from the colour map, lifted a touch so the scales read
-    vec3 col = albedo * 2.4 + vec3(0.004, 0.006, 0.018);
+    vec3 col = albedo * 0.55 + vec3(0.004, 0.006, 0.018);
     // soft environment light (sky above, violet bounce below) so every scale reads, not only the glints
-    col += albedo * mix(vec3(0.5, 0.45, 1.1), vec3(1.2, 1.4, 2.2), 0.5 + 0.5 * n.y) * 0.9;
+    col += albedo * mix(vec3(0.35, 0.3, 0.7), vec3(0.6, 0.65, 1.0), 0.5 + 0.5 * n.y) * 0.3;
     // sheen: violet-blue towards the silhouette
     float rim = pow(1.0 - max(dot(n0, vV), 0.0), 2.8);
     vec3 sheen = mix(vec3(0.16, 0.14, 0.42), vec3(0.18, 0.3, 0.62), 0.5 + 0.5 * sin(uTime * 0.4 + vU * 8.0));
@@ -248,6 +249,9 @@ const skinFS = /* glsl */ `
     // shadow energy flowing down the body
     float pulse = smoothstep(0.93, 1.0, sin(vU * 160.0 - uTime * 2.8) * 0.5 + 0.5);
     col += vec3(0.4, 0.26, 0.95) * pulse * (0.15 + rim * 0.7) * uEnergy * step(0.0001, vU);
+    // the same energy glows through the seams between scales (emission map, when provided)
+    float seam = texture2D(tScaleE, vUv).r * uHasE;
+    col += vec3(0.42, 0.3, 1.0) * seam * (0.06 + pulse * 1.1) * uEnergy;
     // drawing front while the body appears (body only)
     col += vec3(0.55, 0.6, 1.0) * smoothstep(0.012, 0.0, uReveal - vU) * step(uReveal, 0.999) * step(0.0001, vU) * 1.4;
     gl_FragColor = vec4(col, uOpacity);
@@ -514,6 +518,8 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
     tScaleN: { value: scales.normal },
     tScaleC: { value: scales.color },
     tScaleR: { value: scales.roughness },
+    tScaleE: { value: scales.emission ?? null },
+    uHasE: { value: scales.emission ? 1 : 0 },
     tMemN: { value: membrane.normal },
     tMemR: { value: membrane.roughness },
   };
@@ -647,7 +653,7 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
       root.traverse((o) => (o as Mesh).geometry?.dispose?.());
       skinMat.dispose();
       memMat.dispose();
-      for (const t of [scales.normal, scales.color, scales.roughness, membrane.normal, membrane.roughness]) t?.dispose();
+      for (const t of [scales.normal, scales.color, scales.roughness, scales.emission, membrane.normal, membrane.roughness]) t?.dispose();
     },
   };
 }

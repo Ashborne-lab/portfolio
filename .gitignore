@@ -58,3 +58,6 @@ next-env.d.ts
 # Local-only research captures of a third-party site (do not publish)
 /docs/reference/
 /docs/comparison.png
+
+# downloaded texture archives (the extracted maps live in public/textures)
+/*.zip

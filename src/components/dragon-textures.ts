@@ -9,8 +9,8 @@
  */
 import { CanvasTexture, LinearSRGBColorSpace, RepeatWrapping, SRGBColorSpace, TextureLoader, type Texture } from 'three';
 
-export type TextureSet = { normal: Texture; color: Texture | null; roughness: Texture };
-export type TextureFiles = { color?: string; normal: string; roughness?: string };
+export type TextureSet = { normal: Texture; color: Texture | null; roughness: Texture; emission?: Texture | null };
+export type TextureFiles = { color?: string; normal: string; roughness?: string; emission?: string };
 
 const hash = (a: number, b: number) => {
   const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
@@ -160,5 +160,6 @@ export function loadSet(files: TextureFiles | null | undefined, fallback: Textur
     normal: load(files.normal, false),
     color: files.color ? load(files.color, true) : fallback.color,
     roughness: files.roughness ? load(files.roughness, false) : fallback.roughness,
+    emission: files.emission ? load(files.emission, false) : null,
   };
 }

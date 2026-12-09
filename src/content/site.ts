@@ -61,8 +61,8 @@ export const education = {
   school: 'Manipal University Jaipur',
   period: '2023 – 2027', // source: previous portfolio; graduation 2027 per brief
   graduation: 2027,
-  cgpa: '9.47 / 10',
-  cgpaNote: 'through Semester 5',
+  cgpa: '9.43 / 10',
+  cgpaNote: 'currently in Semester 7',
   certifications: ['NPTEL Elite — Data Structures and Algorithms using Java'],
 };
 
@@ -607,10 +607,16 @@ export const navItems = sections.filter((s) => s.id !== 'experience');
    put them in /public/textures/dragon/ and list them here, e.g.
      scales: { color: '/textures/dragon/scales_color.jpg', normal: '/textures/dragon/scales_normal.jpg', roughness: '/textures/dragon/scales_roughness.jpg' }
    Maps must tile seamlessly; normal maps in OpenGL (+Y) convention. Only listed files are loaded. */
+// scales: "Dragon Scales 001" by 3dtextures.me (CC0), colour map recoloured midnight blue-violet
 export const dragonTextures: {
-  scales: { color?: string; normal: string; roughness?: string } | null;
+  scales: { color?: string; normal: string; roughness?: string; emission?: string } | null;
   membrane: { color?: string; normal: string; roughness?: string } | null;
 } = {
-  scales: null,
+  scales: {
+    color: '/textures/dragon/scales_color.jpg',
+    normal: '/textures/dragon/scales_normal.jpg',
+    roughness: '/textures/dragon/scales_roughness.jpg',
+    emission: '/textures/dragon/scales_emission.jpg',
+  },
   membrane: null,
 };
