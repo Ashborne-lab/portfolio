@@ -282,33 +282,39 @@ const dustFS = /* glsl */ `
   }
 `;
 
-// embers: simulated on the CPU (a small particle system). Scrolling launches them from the
-// bottom edge of the landing screen and a gust of wind carries the stream up and across;
-// near the top, turbulence grows while drag slows them, so the stream scatters and fades.
-const emberVS = /* glsl */ `
-  uniform float uTime, uDpr;
-  attribute float aSeed; attribute float aAge;
-  varying float vA; varying vec3 vCol;
+// beads: a pool of glassy beads that behaves like liquid in a bottle. They settle at the
+// bottom of the landing screen; scrolling blows into the pool, the beads splash up, fall back,
+// bounce off the floor and the sides of the screen and slosh as a wave before settling again.
+const beadVS = /* glsl */ `
+  uniform float uTime, uDpr, uBeadAmt;
+  attribute float aSeed;
+  varying float vA, vBig; varying vec3 vCol;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
-    float lf = clamp(aAge, 0.0, 1.0);
-    float flick = 0.65 + 0.35 * sin(uTime * (9.0 + aSeed * 12.0) + aSeed * 60.0);
-    vA = (aAge >= 1.0) ? 0.0 : smoothstep(0.0, 0.04, lf) * pow(1.0 - lf, 1.1) * flick * 2.2;
-    gl_PointSize = (7.0 + aSeed * 9.0) * (1.0 - 0.4 * lf) * (6.0 / max(-mv.z, 0.5)) * uDpr;
-    // cools as it ages: white-gold → amber → deep orange; a few violet sparks
-    vec3 hot = vec3(1.0, 0.93, 0.72), amber = vec3(1.0, 0.58, 0.2), deep = vec3(0.8, 0.26, 0.1);
-    vCol = lf < 0.3 ? mix(hot, amber, lf / 0.3) : mix(amber, deep, (lf - 0.3) / 0.7);
-    if (aSeed > 0.88) vCol = mix(vec3(0.85, 0.7, 1.0), vec3(0.5, 0.3, 0.95), lf);
+    vBig = step(0.94, aSeed);
+    float size = mix(5.0 + aSeed * 8.0, 18.0 + aSeed * 12.0, vBig);
+    gl_PointSize = size * (6.0 / max(-mv.z, 0.5)) * uDpr;
+    // the whole pool shifts colour together (gold-green, lilac, ice, amber), each bead a little off
+    float h = uTime * 0.035 + aSeed * 0.16 + position.y * 0.03;
+    vCol = 0.62 + 0.38 * cos(6.2832 * (h + vec3(0.0, 0.33, 0.67)));
+    vCol = mix(vCol, vec3(1.0, 0.8, 0.45), 0.25);
+    float tw = 0.8 + 0.2 * sin(uTime * (1.5 + aSeed * 3.0) + aSeed * 40.0);
+    vA = uBeadAmt * tw * mix(1.0, 0.25, vBig);
   }
 `;
-const emberFS = /* glsl */ `
-  varying float vA; varying vec3 vCol;
+const beadFS = /* glsl */ `
+  varying float vA, vBig; varying vec3 vCol;
   void main() {
-    float d = length(gl_PointCoord - 0.5);
-    if (d > 0.5 || vA <= 0.0) discard;
-    float a = pow(smoothstep(0.5, 0.0, d), 2.0) * 0.55 + smoothstep(0.13, 0.0, d);
-    gl_FragColor = vec4(vCol, a * vA);
+    vec2 c = gl_PointCoord - 0.5;
+    float d = length(c) * 2.0;
+    if (d > 1.0 || vA <= 0.0) discard;
+    // a glass bead: faint body, brighter rim, a small highlight up and to the left
+    float body = smoothstep(1.0, 0.8, d);
+    float rim = smoothstep(0.55, 0.92, d) * body;
+    float spec = smoothstep(0.32, 0.0, length(c - vec2(-0.16, -0.16)));
+    float a = mix(body * 0.35 + rim * 0.75 + spec * 0.9, smoothstep(1.0, 0.0, d) * 0.6, vBig);
+    gl_FragColor = vec4(mix(vCol, vec3(1.0), spec * 0.6 * (1.0 - vBig)), a * vA);
   }
 `;
 
@@ -339,6 +345,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     uAspect: { value: 1 },
     uScroll: { value: 0 },
     uVortex: { value: 0 },
+    uBeadAmt: { value: 0 },
     uPointer: { value: new Vector2(10, 10) },
   };
   const mat = (vs: string, fs: string) =>
@@ -393,91 +400,109 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const dm = mat(dustVS, dustFS);
   const dust = new Points(dg, dm);
 
-  // embers (landing screen): a pooled particle system simulated on the CPU
-  const EM = small ? 500 : 1200;
-  const er = rng(7);
-  const ePos = new Float32Array(EM * 3);
-  const eVel = new Float32Array(EM * 3);
-  const eAge = new Float32Array(EM).fill(1); // age / lifetime; >= 1 means the slot is free
-  const eLife = new Float32Array(EM);
-  const eSeed = new Float32Array(EM).map(() => er());
-  const eg = new BufferGeometry();
-  const ePosAttr = new BufferAttribute(ePos, 3);
-  const eAgeAttr = new BufferAttribute(eAge, 1);
-  eg.setAttribute('position', ePosAttr);
-  eg.setAttribute('aAge', eAgeAttr);
-  eg.setAttribute('aSeed', new BufferAttribute(eSeed, 1));
-  const em = mat(emberVS, emberFS);
-  const embers = new Points(eg, em);
-  let eCursor = 0;
-  let spawnDebt = 0;
-  const wind = { x: 0, y: 0 };
-  const spawn = (gust: number) => {
-    for (let n = 0; n < EM; n++) {
-      const i = (eCursor + n) % EM;
-      if (eAge[i] < 1) continue;
-      eCursor = (i + 1) % EM;
-      // the gust picks them up off the bottom-left of the screen as a tight stream
-      const g = (er() + er() + er() - 1.5) * 0.9; // roughly normal spread
-      ePos[i * 3] = -3.4 + g * 1.4;
-      ePos[i * 3 + 1] = -2.95 - er() * 0.25;
-      ePos[i * 3 + 2] = -0.6 + g * 0.8 + (er() - 0.5) * 0.6;
-      eVel[i * 3] = 0.8 + gust * 1.2 + (er() - 0.5) * 0.5;
-      eVel[i * 3 + 1] = 1.0 + er() * 0.5 + gust * 0.7;
-      eVel[i * 3 + 2] = (er() - 0.5) * 0.3;
-      eAge[i] = 0;
-      eLife[i] = 3.4 + er() * 2.0;
-      return;
+  // beads (landing screen): a small liquid simulation on the CPU. Each bead is held loosely
+  // to a home in the pool; gravity, a floor and walls at the screen edges, and bead-to-bead
+  // pressure make a push travel through the pool as a wave and bounce back.
+  const BN = small ? 150 : 280;
+  const br = rng(7);
+  const bPos = new Float32Array(BN * 3);
+  const bVel = new Float32Array(BN * 2);
+  const bHome = new Float32Array(BN * 2);
+  const bSeed = new Float32Array(BN);
+  for (let i = 0; i < BN; i++) {
+    const g = () => br() + br() + br() - 1.5; // roughly normal
+    const side = i % 2 ? 1 : -1;
+    bHome[i * 2] = side * (0.4 + Math.abs(g()) * 1.5); // two lobes either side of the tail
+    bHome[i * 2 + 1] = 0.1 + Math.abs(g()) * (br() < 0.08 ? 3.0 : 1.5); // height above the floor
+    bPos[i * 3 + 2] = -1.4 + br() * 2.4;
+    bSeed[i] = br();
+  }
+  const bg = new BufferGeometry();
+  const bPosAttr = new BufferAttribute(bPos, 3);
+  bg.setAttribute('position', bPosAttr);
+  bg.setAttribute('aSeed', new BufferAttribute(bSeed, 1));
+  const beads = new Points(bg, mat(beadVS, beadFS));
+  // the pool's sway, a damped oscillator: its surface tilts one way, then the other
+  let slosh = 0;
+  let sloshV = 0;
+  let placed = false;
+  const halfH = (z: number) => (7.2 - z) * Math.tan((21 * Math.PI) / 180);
+  const stepBeads = (dt: number, t: number, push: number) => {
+    const aspect = camera.aspect || 1.6;
+    if (!placed) {
+      placed = true;
+      for (let i = 0; i < BN; i++) {
+        const z = bPos[i * 3 + 2];
+        bPos[i * 3] = bHome[i * 2] * Math.min(1, aspect / 1.6);
+        bPos[i * 3 + 1] = -halfH(z) + 0.06 + bHome[i * 2 + 1];
+      }
     }
-  };
-  const stepEmbers = (dt: number, t: number, speed: number, landing: number) => {
-    // the gust: picks up with scroll speed, dies away slowly afterwards
-    const gust = Math.min(1, speed / 650);
-    const dir = 0.35 * Math.sin(t * 0.17);
-    const tx = (1.0 + dir) * (0.25 + gust) * 1.1;
-    wind.x += (tx - wind.x) * (1 - Math.exp(-(gust > wind.x / 3.2 ? 3.5 : 0.6) * dt));
-    // emission follows how far the page moved this frame (plus a rare idle ember)
-    spawnDebt += (speed * dt * 1.6 + dt * 0.6) * landing;
-    for (; spawnDebt >= 1; spawnDebt--) spawn(gust);
-    for (let i = 0; i < EM; i++) {
-      if (eAge[i] >= 1) continue;
-      const k = i * 3;
-      let x = ePos[k];
-      let y = ePos[k + 1];
-      let z = ePos[k + 2];
-      const h = Math.min(1, Math.max(0, (y + 2.9) / 5.4)); // 0 at the bottom edge, 1 at the top
-      const sd = eSeed[i] * 10;
-      const light = 0.6 + eSeed[i] * 0.8; // lighter embers ride the wind harder
-      // turbulence grows with height: the stream holds together low down, then breaks apart
-      const amp = 0.12 + 2.6 * h * h;
-      eVel[k] += (wind.x * (1 - 0.7 * h) * light + (Math.sin(y * 2.3 + t * 1.7 + sd) + Math.sin(z * 2.9 + t * 0.9 + sd)) * amp) * dt;
-      eVel[k + 1] += (0.35 * (1 - h) - 0.25 * h * h + Math.cos(x * 1.9 + t * 1.3 + sd) * amp * 0.6) * dt;
-      eVel[k + 2] += Math.sin(x * 1.7 + t * 1.1 + sd) * amp * 0.6 * dt;
-      // drag grows with height, so near the top they slow, drift apart and hang before fading
-      const drag = Math.exp(-(0.1 + 1.6 * h * h) * dt);
-      eVel[k] *= drag;
-      eVel[k + 1] *= drag;
-      eVel[k + 2] *= drag;
-      x += eVel[k] * dt;
-      y += eVel[k + 1] * dt;
-      z += eVel[k + 2] * dt;
-      ePos[k] = x;
-      ePos[k + 1] = y;
-      ePos[k + 2] = z;
-      eAge[i] += dt / eLife[i];
-      if (y > 3.2 || x > 7 || x < -7) eAge[i] = 1;
+    // scrolling down blows up into the pool; up presses it down. Either way it starts the sway.
+    sloshV += (-9 * slosh - 0.9 * sloshV) * dt + push * 0.004 * dt * Math.sin(t * 0.7 + 1);
+    slosh += sloshV * dt;
+    const R = 0.2;
+    const steps = 2;
+    const h = Math.min(dt, 1 / 30) / steps;
+    for (let s = 0; s < steps; s++) {
+      for (let i = 0; i < BN; i++) {
+        const k = i * 3;
+        const x = bPos[k];
+        const y = bPos[k + 1];
+        const z = bPos[k + 2];
+        const floor = -halfH(z) + 0.06;
+        const xn = x / (halfH(z) * aspect);
+        // home, tilted by the sway (the surface rises on one side as it falls on the other)
+        const hx = bHome[i * 2] * Math.min(1, aspect / 1.6) - slosh * 0.5;
+        const hy = floor + bHome[i * 2 + 1] * (1 + slosh * xn * 0.9);
+        let ax = (hx - x) * 1.6;
+        let ay = (hy - y) * 2.2 - 1.2; // a loose spring home, plus a little gravity
+        // the blow: an upward jet from the bottom centre, fanning outwards
+        const dx = x;
+        const dy = y - floor;
+        const fall = Math.exp(-(dx * dx) / 5 - (dy * dy) / 4);
+        ay += push * 0.032 * fall * (0.6 + bSeed[i] * 0.8);
+        ax += push * 0.014 * fall * Math.sign(dx || 1) * (0.4 + bSeed[i]);
+        // bead-to-bead pressure, so the push travels through the pool
+        for (let j = i + 1; j < BN; j++) {
+          const ex = bPos[j * 3] - x;
+          const ey = bPos[j * 3 + 1] - y;
+          const d2 = ex * ex + ey * ey;
+          if (d2 >= R * R || d2 < 1e-8) continue;
+          const d = Math.sqrt(d2);
+          const f = (1 - d / R) * 22 * h;
+          const fx = (ex / d) * f;
+          const fy = (ey / d) * f;
+          bVel[i * 2] -= fx;
+          bVel[i * 2 + 1] -= fy;
+          bVel[j * 2] += fx;
+          bVel[j * 2 + 1] += fy;
+        }
+        let vx = (bVel[i * 2] + ax * h) * Math.exp(-1.1 * h);
+        let vy = (bVel[i * 2 + 1] + ay * h) * Math.exp(-1.1 * h);
+        let nx = x + vx * h;
+        let ny = y + vy * h;
+        // the bottle: bounce off the floor and the sides of the screen
+        const wall = halfH(z) * aspect - 0.08;
+        if (ny < floor) { ny = floor; vy = Math.abs(vy) * 0.45; vx *= 0.9; }
+        if (nx > wall) { nx = wall; vx = -Math.abs(vx) * 0.6; }
+        if (nx < -wall) { nx = -wall; vx = Math.abs(vx) * 0.6; }
+        bVel[i * 2] = vx;
+        bVel[i * 2 + 1] = vy;
+        bPos[k] = nx;
+        bPos[k + 1] = ny;
+      }
     }
-    ePosAttr.needsUpdate = true;
-    eAgeAttr.needsUpdate = true;
+    bPosAttr.needsUpdate = true;
   };
+  // ponytail: O(n²) bead pressure (~90k pairs a frame); add a grid if BN goes past ~800
 
   // geometry moves in the shader; skip CPU culling against stale bounds
-  points.frustumCulled = lines.frustumCulled = dust.frustumCulled = embers.frustumCulled = false;
+  points.frustumCulled = lines.frustumCulled = dust.frustumCulled = beads.frustumCulled = false;
 
   const group = new Group();
   group.add(lines, points);
   const scene = new Scene();
-  scene.add(group, dust, embers);
+  scene.add(group, dust, beads);
   const camera = new PerspectiveCamera(42, 1, 0.1, 60);
   camera.position.set(0, 0, 7.2);
 
@@ -629,11 +654,13 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     swirl.uniforms.uHue.value = Math.min(1, (state.from + (state.to - state.from) * state.t) / 2);
     blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, state.dim * 1.3);
     uniforms.uVortex.value = workPresence();
-    // embers: launched by scrolling on the landing screen, carried by the gust
-    const speed = Math.abs(y - lastY) / Math.max(dt, 1e-3);
+    // beads: scrolling (signed, smoothed) pushes the pool; they show on the landing screen only
+    const sv = (y - lastY) / Math.max(dt, 1e-3);
     lastY = y;
-    vel += (speed - vel) * (1 - Math.exp(-6 * dt));
-    if (!opts.reducedMotion) stepEmbers(dt, t, vel, Math.max(0, 1 - y / (window.innerHeight * 1.1)));
+    vel += (sv - vel) * (1 - Math.exp(-8 * dt));
+    const landing = Math.max(0, 1 - y / (window.innerHeight * 0.9));
+    uniforms.uBeadAmt.value = landing;
+    if (!opts.reducedMotion && landing > 0) stepBeads(dt, t, Math.max(-1500, Math.min(1500, vel)));
     hero.weight = orbOn;
     hero.x = group.position.x;
     hero.y = group.position.y;
@@ -708,8 +735,8 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerleave', onLeave);
-      [pg, lg, dg, eg, quad, orb.geometry].forEach((g) => g.dispose());
-      [pm, lm, dm, em, swirl, blit, copy, orb.material as ShaderMaterial].forEach((m) => m.dispose());
+      [pg, lg, dg, bg, quad, orb.geometry].forEach((g) => g.dispose());
+      [pm, lm, dm, beads.material as ShaderMaterial, swirl, blit, copy, orb.material as ShaderMaterial].forEach((m) => m.dispose());
       bgRT.dispose();
       sceneRT.dispose();
       renderer.dispose();
