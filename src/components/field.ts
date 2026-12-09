@@ -299,8 +299,8 @@ const emberVS = /* glsl */ `
     gl_Position = projectionMatrix * mv;
     float flick = 0.7 + 0.3 * sin(uTime * (8.0 + k * 10.0) + aSeed * 50.0);
     // brightest just after they leave the bottom edge, cooling as they rise
-    vA = smoothstep(0.0, 0.04, life) * pow(1.0 - life, 1.3) * flick * uEmberAmt * 3.2;
-    gl_PointSize = (9.0 + k * 9.0 + (1.0 - life) * 8.0) * (6.0 / max(-mv.z, 0.5)) * uDpr;
+    vA = smoothstep(0.0, 0.04, life) * pow(1.0 - life, 1.3) * flick * uEmberAmt * 3.6;
+    gl_PointSize = (8.0 + k * 7.0 + (1.0 - life) * 6.0) * (6.0 / max(-mv.z, 0.5)) * uDpr;
     vCol = mix(vec3(1.0, 0.6, 0.24), vec3(0.72, 0.45, 1.0), step(0.72, k)); // amber, a few violet
     vCol = mix(vCol, vec3(1.0, 0.92, 0.75), (1.0 - life) * 0.45);           // hotter when young
   }
@@ -400,7 +400,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const dust = new Points(dg, dm);
 
   // embers (landing screen)
-  const EM = small ? 260 : 620;
+  const EM = small ? 180 : 380;
   const er = rng(7);
   const ep = new Float32Array(EM * 3);
   for (let i = 0; i < EM; i++) ep.set([(er() - 0.5) * 11, 0, -2.5 + er() * 4], i * 3);
