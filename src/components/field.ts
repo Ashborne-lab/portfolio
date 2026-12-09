@@ -321,7 +321,7 @@ const beadFS = /* glsl */ `
 export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: boolean }): FieldHandle | null {
   let renderer: WebGLRenderer;
   try {
-    renderer = new WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
+    renderer = new WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: true }); // so page transitions can capture the canvas
   } catch {
     return null;
   }
@@ -615,6 +615,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   let lastKey = '';
   let lastY = window.scrollY;
   let vel = 0; // smoothed scroll speed (px/s)
+  let beadsOn = false;
   let qFrames = 0;
   let qTime = 0;
   const off = onFrame((dt) => {
@@ -658,7 +659,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     const sv = (y - lastY) / Math.max(dt, 1e-3);
     lastY = y;
     vel += (sv - vel) * (1 - Math.exp(-8 * dt));
-    const landing = Math.max(0, 1 - y / (window.innerHeight * 0.9));
+    const landing = beadsOn ? Math.max(0, 1 - y / (window.innerHeight * 0.9)) : 0;
     uniforms.uBeadAmt.value = landing;
     if (!opts.reducedMotion && landing > 0) stepBeads(dt, t, Math.max(-1500, Math.min(1500, vel)));
     hero.weight = orbOn;
@@ -704,6 +705,7 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   return {
     setSections(els) {
       sectionEls = els;
+      beadsOn = els.some((e) => e.id === 'home'); // the bead pool belongs to the home landing screen
       measure();
     },
     addLayer(make) {

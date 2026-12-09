@@ -510,3 +510,35 @@ main { position: relative; }
   .js [data-reveal] { opacity: 1; transform: none; filter: none; }
 }
 @media (forced-colors: active) { .scene, .grain, .atmosphere, .nav-rain { display: none; } }
+
+/* ── Opening a project: the card grows into the case study ───────────────────
+   View Transitions API, started by open-card.ts. The clicked card and the case study's header
+   share the name card-open, so the browser morphs one into the other; a glass sheet rides the
+   morph while the home page dives away behind it and the case study rises in. */
+::view-transition-group(card-open) {
+  animation-duration: 0.7s;
+  animation-timing-function: cubic-bezier(0.22, 0.9, 0.24, 1);
+}
+::view-transition-image-pair(card-open) {
+  border-radius: 18px;
+  animation: vt-glass 0.7s cubic-bezier(0.22, 0.9, 0.24, 1) both;
+}
+::view-transition-old(card-open) { animation: vt-fade-out 0.2s ease both; }
+::view-transition-new(card-open) { animation: vt-fade-in 0.4s ease 0.3s both; }
+@keyframes vt-glass {
+  0% {
+    background: linear-gradient(140deg, rgba(150, 140, 255, 0.24), rgba(90, 200, 220, 0.1));
+    box-shadow: inset 0 0 0 1px rgba(210, 200, 255, 0.5), 0 30px 80px rgba(20, 10, 60, 0.5);
+  }
+  65% {
+    background: linear-gradient(140deg, rgba(150, 140, 255, 0.12), rgba(90, 200, 220, 0.05));
+    box-shadow: inset 0 0 0 1px rgba(210, 200, 255, 0.22), 0 30px 80px rgba(20, 10, 60, 0.25);
+  }
+  100% { background: transparent; box-shadow: none; }
+}
+::view-transition-old(page-out) { animation: vt-dive 0.36s cubic-bezier(0.55, 0, 0.75, 0.2) both; }
+::view-transition-new(page-in) { animation: vt-rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both; }
+@keyframes vt-fade-in { from { opacity: 0; } }
+@keyframes vt-fade-out { to { opacity: 0; } }
+@keyframes vt-dive { to { opacity: 0; transform: scale(1.08); filter: blur(6px); } }
+@keyframes vt-rise { from { opacity: 0; transform: translateY(28px); } }

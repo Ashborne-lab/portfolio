@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { openCard } from './open-card';
 import { useRef, useState } from 'react';
 import type { Project, WorkCategory } from '@/content/site';
 
@@ -8,6 +10,7 @@ const filters: ('All' | WorkCategory)[] = ['All', 'Research', 'Open source', 'En
 
 /** Editorial project index: filter chips + a cursor-following system preview on hover. */
 export default function WorkIndex({ projects }: { projects: Project[] }) {
+  const router = useRouter();
   const [filter, setFilter] = useState<(typeof filters)[number]>('All');
   const [hover, setHover] = useState<Project | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -34,6 +37,7 @@ export default function WorkIndex({ projects }: { projects: Project[] }) {
             <li key={p.slug} className={`work-row ${shown ? '' : 'is-hidden'}`} hidden={!shown} data-reveal>
               <Link
                 href={`/work/${p.slug}`}
+                onClick={(e) => openCard(e, `/work/${p.slug}`, router)}
                 onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(p)}
                 onFocus={() => setHover(null)}
               >

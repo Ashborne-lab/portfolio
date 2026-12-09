@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { openCard } from './open-card';
 import { useEffect, useRef, useState } from 'react';
 import type { Project, WorkCategory } from '@/content/site';
 import { scramble } from './scramble';
@@ -14,6 +16,7 @@ const filters: WorkCategory[] = ['Research', 'Open source', 'Engineering', 'Vent
  * fully usable by keyboard and screen readers.
  */
 export default function WorkGallery({ projects }: { projects: Project[] }) {
+  const router = useRouter();
   const [active, setActive] = useState(0);
   const titleRef = useRef<HTMLParagraphElement>(null);
   const n = projects.length;
@@ -76,7 +79,7 @@ export default function WorkGallery({ projects }: { projects: Project[] }) {
         </ol>
 
         {/* the centre screen is clickable */}
-        <Link href={`/work/${p.slug}`} className="work-hit" tabIndex={-1} aria-hidden="true" />
+        <Link href={`/work/${p.slug}`} className="work-hit" tabIndex={-1} aria-hidden="true" onClick={(e) => openCard(e, `/work/${p.slug}`, router)} />
 
         <div className="work-detail" aria-live="polite">
           <p className="hud work-meta">
@@ -88,7 +91,7 @@ export default function WorkGallery({ projects }: { projects: Project[] }) {
           {/* text is written by the scramble effect only (React must not own this node's text) */}
           <p ref={titleRef} className="work-title-big" aria-label={p.title} />
           <p className="work-sum">{p.summary}</p>
-          <Link href={`/work/${p.slug}`} className="hud work-open">
+          <Link href={`/work/${p.slug}`} className="hud work-open" onClick={(e) => openCard(e, `/work/${p.slug}`, router)}>
             View case study →
           </Link>
         </div>
