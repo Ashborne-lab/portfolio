@@ -650,10 +650,15 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
       if (!root.visible) return;
       const hero = 1 - Math.min(1, y / vh);
       root.scale.setScalar(dScale);
-      root.position.set(ctx.hero.x * hero, -0.28 + y * rate, 0);
+      // hovering: the body lifts just after each wing downstroke (same 1.25 rad/s as the beat)
+      const lift = Math.sin(time * 1.25 - 1.1) * 0.045 * anim.wings * hero;
+      root.position.set(ctx.hero.x * hero, -0.28 + y * rate + lift, 0);
       // flips in from edge-on, turns slowly, follows the pointer; in the gallery it turns with the screens
-      root.rotation.y = anim.flip * 1.5 + Math.sin(time * 0.3) * 0.3 * hero + pointer.x * 0.1 + galleryTurn;
-      root.rotation.x = -pointer.y * 0.05;
+      // no side-to-side sway: only the entrance flip, a faint pointer parallax and, in the
+      // gallery, the turn that keeps the coil in step with the screens
+      root.rotation.y = anim.flip * 1.5 + pointer.x * 0.04 * hero + galleryTurn;
+      root.rotation.x = -pointer.y * 0.03 * hero;
+      root.rotation.z = Math.sin(time * 0.55) * 0.012 * hero; // a slight roll, as if riding the air
       uniforms.uTime.value = time;
       uniforms.uReveal.value = anim.reveal;
       uniforms.uEyes.value = anim.eyes;
@@ -665,7 +670,8 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
       const eased = open * open * (3 - 2 * open);
       (head.userData.jaw as Mesh).rotation.z = -0.02 - eased * 0.5;
       uniforms.uMouth.value = eased * anim.eyes;
-      head.rotation.set(pointer.y * 0.08, pointer.x * 0.25, ang + Math.sin(time * 1.1) * 0.035);
+      // the head steadies itself against the bob and glances slowly
+      head.rotation.set(pointer.y * 0.05, pointer.x * 0.12 + Math.sin(time * 0.37) * 0.06, ang - lift * 0.6 + Math.sin(time * 0.9) * 0.02);
       for (const w of wings) {
         const side = w.userData.side as number;
         // slow, heavy wingbeat; wings angled back so they frame the ring

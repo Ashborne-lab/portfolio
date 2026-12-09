@@ -282,36 +282,32 @@ const dustFS = /* glsl */ `
   }
 `;
 
-// embers: born at the bottom edge of the landing screen, rising and burning out. Their clock
-// (uEmberT) advances with scroll speed, so scrolling stirs them up; at rest only a few drift.
+// embers: simulated on the CPU (a small particle system). Scrolling launches them from the
+// bottom edge of the landing screen and a gust of wind carries the stream up and across;
+// near the top, turbulence grows while drag slows them, so the stream scatters and fades.
 const emberVS = /* glsl */ `
-  uniform float uTime, uEmberT, uEmberAmt, uDpr;
-  attribute float aSeed;
+  uniform float uTime, uDpr;
+  attribute float aSeed; attribute float aAge;
   varying float vA; varying vec3 vCol;
   void main() {
-    float k = fract(aSeed * 7.31);
-    float life = fract(uEmberT * (0.35 + 0.5 * k) + aSeed * 13.0);
-    vec3 p = position;
-    p.y = -2.95 + life * 5.8;
-    p.x += sin(life * 6.0 + aSeed * 40.0) * 0.35 * life + sin(uTime * 2.0 + aSeed * 9.0) * 0.04;
-    p.z += cos(life * 5.0 + aSeed * 21.0) * 0.2;
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
-    float flick = 0.7 + 0.3 * sin(uTime * (8.0 + k * 10.0) + aSeed * 50.0);
-    // brightest just after they leave the bottom edge, cooling as they rise
-    vA = smoothstep(0.0, 0.04, life) * pow(1.0 - life, 1.3) * flick * uEmberAmt * 3.6;
-    gl_PointSize = (8.0 + k * 7.0 + (1.0 - life) * 6.0) * (6.0 / max(-mv.z, 0.5)) * uDpr;
-    vCol = mix(vec3(1.0, 0.6, 0.24), vec3(0.72, 0.45, 1.0), step(0.72, k)); // amber, a few violet
-    vCol = mix(vCol, vec3(1.0, 0.92, 0.75), (1.0 - life) * 0.45);           // hotter when young
+    float lf = clamp(aAge, 0.0, 1.0);
+    float flick = 0.65 + 0.35 * sin(uTime * (9.0 + aSeed * 12.0) + aSeed * 60.0);
+    vA = (aAge >= 1.0) ? 0.0 : smoothstep(0.0, 0.04, lf) * pow(1.0 - lf, 1.1) * flick * 2.2;
+    gl_PointSize = (7.0 + aSeed * 9.0) * (1.0 - 0.4 * lf) * (6.0 / max(-mv.z, 0.5)) * uDpr;
+    // cools as it ages: white-gold → amber → deep orange; a few violet sparks
+    vec3 hot = vec3(1.0, 0.93, 0.72), amber = vec3(1.0, 0.58, 0.2), deep = vec3(0.8, 0.26, 0.1);
+    vCol = lf < 0.3 ? mix(hot, amber, lf / 0.3) : mix(amber, deep, (lf - 0.3) / 0.7);
+    if (aSeed > 0.88) vCol = mix(vec3(0.85, 0.7, 1.0), vec3(0.5, 0.3, 0.95), lf);
   }
 `;
 const emberFS = /* glsl */ `
   varying float vA; varying vec3 vCol;
   void main() {
     float d = length(gl_PointCoord - 0.5);
-    if (d > 0.5) discard;
-    // a hot core in a soft glow
-    float a = pow(smoothstep(0.5, 0.0, d), 2.0) * 0.5 + smoothstep(0.12, 0.0, d);
+    if (d > 0.5 || vA <= 0.0) discard;
+    float a = pow(smoothstep(0.5, 0.0, d), 2.0) * 0.55 + smoothstep(0.13, 0.0, d);
     gl_FragColor = vec4(vCol, a * vA);
   }
 `;
@@ -343,8 +339,6 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     uAspect: { value: 1 },
     uScroll: { value: 0 },
     uVortex: { value: 0 },
-    uEmberT: { value: 0 },
-    uEmberAmt: { value: 0 },
     uPointer: { value: new Vector2(10, 10) },
   };
   const mat = (vs: string, fs: string) =>
@@ -399,16 +393,83 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const dm = mat(dustVS, dustFS);
   const dust = new Points(dg, dm);
 
-  // embers (landing screen)
-  const EM = small ? 180 : 380;
+  // embers (landing screen): a pooled particle system simulated on the CPU
+  const EM = small ? 500 : 1200;
   const er = rng(7);
-  const ep = new Float32Array(EM * 3);
-  for (let i = 0; i < EM; i++) ep.set([(er() - 0.5) * 11, 0, -2.5 + er() * 4], i * 3);
+  const ePos = new Float32Array(EM * 3);
+  const eVel = new Float32Array(EM * 3);
+  const eAge = new Float32Array(EM).fill(1); // age / lifetime; >= 1 means the slot is free
+  const eLife = new Float32Array(EM);
+  const eSeed = new Float32Array(EM).map(() => er());
   const eg = new BufferGeometry();
-  eg.setAttribute('position', new BufferAttribute(ep, 3));
-  eg.setAttribute('aSeed', new BufferAttribute(new Float32Array(EM).map(() => er()), 1));
+  const ePosAttr = new BufferAttribute(ePos, 3);
+  const eAgeAttr = new BufferAttribute(eAge, 1);
+  eg.setAttribute('position', ePosAttr);
+  eg.setAttribute('aAge', eAgeAttr);
+  eg.setAttribute('aSeed', new BufferAttribute(eSeed, 1));
   const em = mat(emberVS, emberFS);
   const embers = new Points(eg, em);
+  let eCursor = 0;
+  let spawnDebt = 0;
+  const wind = { x: 0, y: 0 };
+  const spawn = (gust: number) => {
+    for (let n = 0; n < EM; n++) {
+      const i = (eCursor + n) % EM;
+      if (eAge[i] < 1) continue;
+      eCursor = (i + 1) % EM;
+      // the gust picks them up off the bottom-left of the screen as a tight stream
+      const g = (er() + er() + er() - 1.5) * 0.9; // roughly normal spread
+      ePos[i * 3] = -3.4 + g * 1.4;
+      ePos[i * 3 + 1] = -2.95 - er() * 0.25;
+      ePos[i * 3 + 2] = -0.6 + g * 0.8 + (er() - 0.5) * 0.6;
+      eVel[i * 3] = 0.8 + gust * 1.2 + (er() - 0.5) * 0.5;
+      eVel[i * 3 + 1] = 1.0 + er() * 0.5 + gust * 0.7;
+      eVel[i * 3 + 2] = (er() - 0.5) * 0.3;
+      eAge[i] = 0;
+      eLife[i] = 3.4 + er() * 2.0;
+      return;
+    }
+  };
+  const stepEmbers = (dt: number, t: number, speed: number, landing: number) => {
+    // the gust: picks up with scroll speed, dies away slowly afterwards
+    const gust = Math.min(1, speed / 650);
+    const dir = 0.35 * Math.sin(t * 0.17);
+    const tx = (1.0 + dir) * (0.25 + gust) * 1.1;
+    wind.x += (tx - wind.x) * (1 - Math.exp(-(gust > wind.x / 3.2 ? 3.5 : 0.6) * dt));
+    // emission follows how far the page moved this frame (plus a rare idle ember)
+    spawnDebt += (speed * dt * 1.6 + dt * 0.6) * landing;
+    for (; spawnDebt >= 1; spawnDebt--) spawn(gust);
+    for (let i = 0; i < EM; i++) {
+      if (eAge[i] >= 1) continue;
+      const k = i * 3;
+      let x = ePos[k];
+      let y = ePos[k + 1];
+      let z = ePos[k + 2];
+      const h = Math.min(1, Math.max(0, (y + 2.9) / 5.4)); // 0 at the bottom edge, 1 at the top
+      const sd = eSeed[i] * 10;
+      const light = 0.6 + eSeed[i] * 0.8; // lighter embers ride the wind harder
+      // turbulence grows with height: the stream holds together low down, then breaks apart
+      const amp = 0.12 + 2.6 * h * h;
+      eVel[k] += (wind.x * (1 - 0.7 * h) * light + (Math.sin(y * 2.3 + t * 1.7 + sd) + Math.sin(z * 2.9 + t * 0.9 + sd)) * amp) * dt;
+      eVel[k + 1] += (0.35 * (1 - h) - 0.25 * h * h + Math.cos(x * 1.9 + t * 1.3 + sd) * amp * 0.6) * dt;
+      eVel[k + 2] += Math.sin(x * 1.7 + t * 1.1 + sd) * amp * 0.6 * dt;
+      // drag grows with height, so near the top they slow, drift apart and hang before fading
+      const drag = Math.exp(-(0.1 + 1.6 * h * h) * dt);
+      eVel[k] *= drag;
+      eVel[k + 1] *= drag;
+      eVel[k + 2] *= drag;
+      x += eVel[k] * dt;
+      y += eVel[k + 1] * dt;
+      z += eVel[k + 2] * dt;
+      ePos[k] = x;
+      ePos[k + 1] = y;
+      ePos[k + 2] = z;
+      eAge[i] += dt / eLife[i];
+      if (y > 3.2 || x > 7 || x < -7) eAge[i] = 1;
+    }
+    ePosAttr.needsUpdate = true;
+    eAgeAttr.needsUpdate = true;
+  };
 
   // geometry moves in the shader; skip CPU culling against stale bounds
   points.frustumCulled = lines.frustumCulled = dust.frustumCulled = embers.frustumCulled = false;
@@ -529,7 +590,6 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   let lastKey = '';
   let lastY = window.scrollY;
   let vel = 0; // smoothed scroll speed (px/s)
-  let emberAmt = 0;
   let qFrames = 0;
   let qTime = 0;
   const off = onFrame((dt) => {
@@ -569,16 +629,11 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     swirl.uniforms.uHue.value = Math.min(1, (state.from + (state.to - state.from) * state.t) / 2);
     blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, state.dim * 1.3);
     uniforms.uVortex.value = workPresence();
-    // embers: stirred by scrolling, only on the landing screen
+    // embers: launched by scrolling on the landing screen, carried by the gust
     const speed = Math.abs(y - lastY) / Math.max(dt, 1e-3);
     lastY = y;
-    vel += (speed - vel) * (1 - Math.exp(-5 * dt));
-    const landing = Math.max(0, 1 - y / (window.innerHeight * 1.1));
-    const stir = Math.min(1, vel / 450);
-    if (!opts.reducedMotion) uniforms.uEmberT.value += dt * (0.05 + stir * 0.75);
-    const want = opts.reducedMotion ? 0 : landing * (0.12 + 0.88 * stir);
-    emberAmt += (want - emberAmt) * (1 - Math.exp(-4 * dt));
-    uniforms.uEmberAmt.value = emberAmt;
+    vel += (speed - vel) * (1 - Math.exp(-6 * dt));
+    if (!opts.reducedMotion) stepEmbers(dt, t, vel, Math.max(0, 1 - y / (window.innerHeight * 1.1)));
     hero.weight = orbOn;
     hero.x = group.position.x;
     hero.y = group.position.y;
