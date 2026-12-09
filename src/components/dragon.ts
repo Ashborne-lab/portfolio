@@ -6,7 +6,7 @@
  *
  * Fully procedural (no model files):
  *  - body: a tube swept along the curve, radius tapering neck → body → tail tip
- *  - head: a lofted skull (brow, snout) and a slightly open lower jaw with fangs,
+ *  - head: a lofted skull (brow, snout) and a lower jaw with fangs that opens as you scroll,
  *          long swept-back horns, cheek frills, glowing slit-pupil eyes
  *  - wings: arm + finger bones (swept tubes) with a scalloped, translucent membrane
  *  - dorsal fin: a scalloped membrane strip along the back
@@ -324,14 +324,36 @@ function buildHead(skinMat: ShaderMaterial, memMat: ShaderMaterial, uniforms: Re
       skinMat,
     ),
   );
-  // lower jaw, slightly open
+  // lower jaw: closed at rest, opened by scroll (see update); pivots at the back of the mouth
   const jaw = new Mesh(
     loftX(0.6, 30, 18, (t) => ({ w: lerpTable(t, [0, 0.4, 1], [0.1, 0.085, 0.03]), h: lerpTable(t, [0, 0.5, 1], [0.05, 0.035, 0.018]), cy: -0.07 })),
     skinMat,
   );
   jaw.position.set(0.04, 0, 0);
-  jaw.rotation.z = -0.16;
+  jaw.rotation.z = -0.02;
   head.add(jaw);
+  head.userData.jaw = jaw;
+  // breath gathering in the mouth as it opens: a violet-amber glow behind the teeth
+  const mouthGlow = new Mesh(
+    new BufferGeometry()
+      .setAttribute('position', new BufferAttribute(new Float32Array(12), 3))
+      .setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2))
+      .setIndex([0, 1, 2, 0, 2, 3]),
+    new ShaderMaterial({
+      uniforms,
+      vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(0.0,0.0,0.0,1.0); mv.xy += (uv - 0.5) * vec2(0.55, 0.36); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: /* glsl */ `uniform float uMouth, uOpacity, uTime; varying vec2 vUv;
+        void main(){ vec2 d = (vUv - 0.5) * vec2(1.0, 1.5); float a = smoothstep(0.5, 0.0, length(d));
+          float flick = 0.8 + 0.2 * sin(uTime * 11.0) * sin(uTime * 4.3);
+          vec3 c = mix(vec3(0.55, 0.3, 1.0), vec3(1.0, 0.62, 0.3), a * a);
+          gl_FragColor = vec4(c * a * a * uMouth * uOpacity * flick, 1.0); }`,
+      transparent: true,
+      depthWrite: false,
+      blending: AdditiveBlending,
+    }),
+  );
+  mouthGlow.position.set(0.36, -0.05, 0);
+  head.add(mouthGlow);
   // teeth along the upper jaw, one long fang each side
   const tooth = flatAttrs(new ConeGeometry(0.012, 0.05, 5));
   tooth.rotateX(Math.PI);
@@ -513,6 +535,7 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
     uOpacity: { value: 1 },
     uEnergy: { value: 0 },
     uEyes: { value: 0 },
+    uMouth: { value: 0 },
     uAlong: { value: curve.getLength() / 0.75 },
     uNormalStrength: { value: 1.7 },
     tScaleN: { value: scales.normal },
@@ -637,6 +660,11 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
       uniforms.uEnergy.value = anim.energy;
       uniforms.uOpacity.value = vis;
       head.scale.setScalar(1.9 * anim.head);
+      // the mouth opens as you scroll down through the first screen (closed at rest)
+      const open = Math.min(1, Math.max(0, y / (vh * 0.6)));
+      const eased = open * open * (3 - 2 * open);
+      (head.userData.jaw as Mesh).rotation.z = -0.02 - eased * 0.5;
+      uniforms.uMouth.value = eased * anim.eyes;
       head.rotation.set(pointer.y * 0.08, pointer.x * 0.25, ang + Math.sin(time * 1.1) * 0.035);
       for (const w of wings) {
         const side = w.userData.side as number;

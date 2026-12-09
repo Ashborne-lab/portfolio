@@ -282,6 +282,40 @@ const dustFS = /* glsl */ `
   }
 `;
 
+// embers: born at the bottom edge of the landing screen, rising and burning out. Their clock
+// (uEmberT) advances with scroll speed, so scrolling stirs them up; at rest only a few drift.
+const emberVS = /* glsl */ `
+  uniform float uTime, uEmberT, uEmberAmt, uDpr;
+  attribute float aSeed;
+  varying float vA; varying vec3 vCol;
+  void main() {
+    float k = fract(aSeed * 7.31);
+    float life = fract(uEmberT * (0.35 + 0.5 * k) + aSeed * 13.0);
+    vec3 p = position;
+    p.y = -2.95 + life * 5.8;
+    p.x += sin(life * 6.0 + aSeed * 40.0) * 0.35 * life + sin(uTime * 2.0 + aSeed * 9.0) * 0.04;
+    p.z += cos(life * 5.0 + aSeed * 21.0) * 0.2;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+    float flick = 0.7 + 0.3 * sin(uTime * (8.0 + k * 10.0) + aSeed * 50.0);
+    // brightest just after they leave the bottom edge, cooling as they rise
+    vA = smoothstep(0.0, 0.04, life) * pow(1.0 - life, 1.3) * flick * uEmberAmt * 3.2;
+    gl_PointSize = (9.0 + k * 9.0 + (1.0 - life) * 8.0) * (6.0 / max(-mv.z, 0.5)) * uDpr;
+    vCol = mix(vec3(1.0, 0.6, 0.24), vec3(0.72, 0.45, 1.0), step(0.72, k)); // amber, a few violet
+    vCol = mix(vCol, vec3(1.0, 0.92, 0.75), (1.0 - life) * 0.45);           // hotter when young
+  }
+`;
+const emberFS = /* glsl */ `
+  varying float vA; varying vec3 vCol;
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    // a hot core in a soft glow
+    float a = pow(smoothstep(0.5, 0.0, d), 2.0) * 0.5 + smoothstep(0.12, 0.0, d);
+    gl_FragColor = vec4(vCol, a * vA);
+  }
+`;
+
 export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: boolean }): FieldHandle | null {
   let renderer: WebGLRenderer;
   try {
@@ -309,6 +343,8 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     uAspect: { value: 1 },
     uScroll: { value: 0 },
     uVortex: { value: 0 },
+    uEmberT: { value: 0 },
+    uEmberAmt: { value: 0 },
     uPointer: { value: new Vector2(10, 10) },
   };
   const mat = (vs: string, fs: string) =>
@@ -363,13 +399,24 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const dm = mat(dustVS, dustFS);
   const dust = new Points(dg, dm);
 
+  // embers (landing screen)
+  const EM = small ? 260 : 620;
+  const er = rng(7);
+  const ep = new Float32Array(EM * 3);
+  for (let i = 0; i < EM; i++) ep.set([(er() - 0.5) * 11, 0, -2.5 + er() * 4], i * 3);
+  const eg = new BufferGeometry();
+  eg.setAttribute('position', new BufferAttribute(ep, 3));
+  eg.setAttribute('aSeed', new BufferAttribute(new Float32Array(EM).map(() => er()), 1));
+  const em = mat(emberVS, emberFS);
+  const embers = new Points(eg, em);
+
   // geometry moves in the shader; skip CPU culling against stale bounds
-  points.frustumCulled = lines.frustumCulled = dust.frustumCulled = false;
+  points.frustumCulled = lines.frustumCulled = dust.frustumCulled = embers.frustumCulled = false;
 
   const group = new Group();
   group.add(lines, points);
   const scene = new Scene();
-  scene.add(group, dust);
+  scene.add(group, dust, embers);
   const camera = new PerspectiveCamera(42, 1, 0.1, 60);
   camera.position.set(0, 0, 7.2);
 
@@ -480,6 +527,9 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   document.addEventListener('pointerleave', onLeave);
 
   let lastKey = '';
+  let lastY = window.scrollY;
+  let vel = 0; // smoothed scroll speed (px/s)
+  let emberAmt = 0;
   let qFrames = 0;
   let qTime = 0;
   const off = onFrame((dt) => {
@@ -519,6 +569,16 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
     swirl.uniforms.uHue.value = Math.min(1, (state.from + (state.to - state.from) * state.t) / 2);
     blit.uniforms.uBg.value = 0.55 + 0.45 * Math.min(1, state.dim * 1.3);
     uniforms.uVortex.value = workPresence();
+    // embers: stirred by scrolling, only on the landing screen
+    const speed = Math.abs(y - lastY) / Math.max(dt, 1e-3);
+    lastY = y;
+    vel += (speed - vel) * (1 - Math.exp(-5 * dt));
+    const landing = Math.max(0, 1 - y / (window.innerHeight * 1.1));
+    const stir = Math.min(1, vel / 450);
+    if (!opts.reducedMotion) uniforms.uEmberT.value += dt * (0.05 + stir * 0.75);
+    const want = opts.reducedMotion ? 0 : landing * (0.12 + 0.88 * stir);
+    emberAmt += (want - emberAmt) * (1 - Math.exp(-4 * dt));
+    uniforms.uEmberAmt.value = emberAmt;
     hero.weight = orbOn;
     hero.x = group.position.x;
     hero.y = group.position.y;
@@ -593,8 +653,8 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerleave', onLeave);
-      [pg, lg, dg, quad, orb.geometry].forEach((g) => g.dispose());
-      [pm, lm, dm, swirl, blit, copy, orb.material as ShaderMaterial].forEach((m) => m.dispose());
+      [pg, lg, dg, eg, quad, orb.geometry].forEach((g) => g.dispose());
+      [pm, lm, dm, em, swirl, blit, copy, orb.material as ShaderMaterial].forEach((m) => m.dispose());
       bgRT.dispose();
       sceneRT.dispose();
       renderer.dispose();
