@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ExtLink, MediaSlot, Missing, Pipeline, Status } from '@/components/bits';
-import { contributions, experience, profile, projects, research, ventures } from '@/content/site';
+import { experience, profile, projects, research, ventures } from '@/content/site';
 
 export const dynamicParams = false;
 
@@ -50,7 +50,6 @@ export default async function CaseStudy({ params }: Props) {
   const paper = research.find((r) => r.id === p.researchId);
   const venture = ventures.find((v) => v.id === p.slug);
   const exp = p.slug === 'olbrain' ? experience[0] : null;
-  const prs = p.slug === 'kubeflow' ? contributions : [];
   const missing = [...p.missing.filter((m) => !m.startsWith('Everything listed')), ...(venture?.missing ?? []), ...(exp?.missing ?? [])];
 
   const ld = paper?.identifiers.length
@@ -135,14 +134,11 @@ export default async function CaseStudy({ params }: Props) {
 
         <article className="cs-body">
           <div className="media-grid" data-reveal>
-            {[0, 1, 2].map((k) => (
-              <MediaSlot
-                key={k}
-                src={(p.media ?? [])[k]}
-                alt={k === 0 ? `${p.title} — main screenshot` : `${p.title} — screenshot ${k + 1}`}
-                path={`/public/work/${p.slug}/0${k + 1}.jpg`}
-              />
-            ))}
+            {p.media?.length
+              ? p.media.map((m) => <MediaSlot key={m.src} src={m.src} alt={m.caption} caption={m.caption} path="" />)
+              : [0, 1, 2].map((k) => (
+                  <MediaSlot key={k} alt={`${p.title} — screenshot ${k + 1}`} path={`/public/work/${p.slug}/0${k + 1}.jpg`} />
+                ))}
           </div>
           {p.pipeline && <Pipeline steps={p.pipeline} label={`${p.title} — system overview`} />}
           <Block title="Problem" text={p.problem} />
@@ -213,34 +209,7 @@ export default async function CaseStudy({ params }: Props) {
                   </ul>
                 </>
               )}
-              {paper.bibtex && (
-                <details className="bib">
-                  <summary className="hud">Cite (BibTeX)</summary>
-                  <pre>
-                    <code>{paper.bibtex}</code>
-                  </pre>
-                </details>
-              )}
               <Missing items={paper.missing} />
-            </section>
-          )}
-
-          {prs.length > 0 && (
-            <section className="cs-block" data-reveal>
-              <h2 className="hud">Pull requests</h2>
-              <ul className="pr-list">
-                {prs.map((c) => (
-                  <li key={c.url}>
-                    <ExtLink href={c.url}>
-                      <span className="hud">
-                        {c.repo} #{c.number}
-                      </span>{' '}
-                      {c.title}
-                    </ExtLink>{' '}
-                    <Status value={c.status} />
-                  </li>
-                ))}
-              </ul>
             </section>
           )}
 

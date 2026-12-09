@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { contributions, navItems, profile, projects, research } from '../src/content/site';
+import { navItems, openSource, profile, projects, research } from '../src/content/site';
 
 /** Fail the test on any console error or failed same-origin request. */
 function watch(page: Page) {
@@ -44,10 +44,16 @@ test('home: every section renders verified content with no errors', async ({ pag
   await expect(page.locator('h1')).toHaveText(/Engineering\s+intelligence\s+into real.world\s+systems\./);
   for (const r of research) await expect(page.getByRole('heading', { name: r.title })).toBeVisible();
   await expect(page.getByText('Presented at TIBS 2026 — Springer proceedings publication forthcoming', { exact: false }).first()).toBeVisible();
-  // unverified research metrics must not be published
-  await expect(page.getByText('87.92%')).toHaveCount(0);
-  for (const c of contributions) await expect(page.locator(`a[href="${c.url}"]`).first()).toBeVisible();
-  await expect(page.locator('.timeline .status').first()).toHaveText('Merged');
+  // research metrics appear only once verified against the paper (KG-RAG: checked 9 Dec 2026)
+  for (const r of research) {
+    const shown = await page.getByText('87.92%').count();
+    if (r.reportedResults && !r.reportedResults.verifiedAgainstPaper) expect(shown).toBe(0);
+  }
+  await expect(page.getByText('87.92% F1 with 100% precision', { exact: false })).toBeVisible();
+  await expect(page.locator('.oss-card')).toContainText(openSource[0].status);
+  // portfolio copy, not a code review: no PR numbers, code or issue lists on the page
+  const text = await page.locator('main').innerText();
+  expect(text).not.toMatch(/PR #|pull request|BibTeX|#\d{3}\b/i);
   // dev-only placeholders must not leak into production
   await expect(page.locator('.missing')).toHaveCount(0);
   await scrollThrough(page);
@@ -166,7 +172,7 @@ test('keyboard: skip link, focus styles and the guide dialog', async ({ page, is
   await expect(page.getByRole('textbox', { name: /Ask about/ })).toBeFocused();
   await page.keyboard.type('What has he contributed to Kubeflow?');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.guide-a').last()).toContainText('#294');
+  await expect(page.locator('.guide-a').last()).toContainText('merged upstream');
   await page.keyboard.type('what is his favourite colour');
   await page.keyboard.press('Enter');
   await expect(page.locator('.guide-a').last()).toContainText('only answer from what is published');
@@ -255,7 +261,7 @@ test('external evidence links resolve (GitHub, arXiv, DOI, conference)', async (
   test.skip(isMobile, 'network check runs once');
   // LinkedIn and Google Scholar block automated requests, so they are verified manually instead.
   const urls = new Set<string>([profile.github]);
-  for (const c of contributions) urls.add(c.url);
+  for (const o of openSource) urls.add(o.link.href);
   for (const r of research) for (const l of [...r.identifiers, ...r.links]) if (!/linkedin|scholar\.google/.test(l.href)) urls.add(l.href);
   for (const p of projects) for (const l of p.links) urls.add(l.href);
   for (const u of urls) {

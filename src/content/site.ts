@@ -96,7 +96,8 @@ export type Research = {
   /** Results stay hidden on the site until checked against the final paper. */
   reportedResults?: { verifiedAgainstPaper: boolean; source: string; items: string[] };
   links: Link[];
-  bibtex?: string;
+  /** A figure from the paper, shown with the entry */
+  figure?: { src: string; caption: string };
   missing: string[];
 };
 
@@ -109,8 +110,8 @@ export const research: Research[] = [
     statuses: ['Conference presented', 'Proceedings forthcoming'],
     statusNote:
       'Presented at TIBS 2026 — Springer proceedings publication forthcoming; final bibliographic details pending verification.',
-    authors: null,
-    authorNote: 'Shivam Kumar (first author)',
+    // source: the paper's own source file (430-TIBS 2026.tex), checked 9 Dec 2026
+    authors: ['Shivam Kumar', 'Dinesh Kumar Saini'],
     venue: 'TIBS 2026 — International Conference on Technological Intelligence and Business Strategies',
     // source: tibsconf.com — "All presented TIBS 2026 papers are in publication process … Springer … LNNS"
     venueDetail:
@@ -118,25 +119,27 @@ export const research: Research[] = [
     date: null,
     identifiers: [],
     abstract:
-      'A schema-driven framework for domain-agnostic Knowledge Graph Retrieval-Augmented Generation. A declarative JSON schema describes each domain, so a new domain needs a new schema rather than new code. LLM-driven ingestion extracts entities and relationships, a validation cascade checks them before they enter the graph, and retrieval combines graph traversal with semantic search, with temporal capabilities for time-aware questions.',
-    abstractSource: 'Summary written from the conference presentation and the public KG_RAG repository.',
+      'GenericKG is a domain-agnostic knowledge-graph framework for retrieval-augmented generation. A declarative JSON schema describes each domain, so a new domain needs a new schema rather than new code. LLM-driven ingestion extracts entities and relationships, a three-layer validation pipeline checks them before they enter the graph, and a hybrid retriever combines graph traversal with semantic embeddings, alongside temporal reasoning.',
+    abstractSource: 'Summarised from the paper.',
     contribution: 'First author. Designed and implemented the framework (public repository Ashborne-lab/KG_RAG).',
     method: [
       'Declarative JSON schema per domain — medical, narrative and DAG schemas ship with the code',
       'Three-layer validation cascade: structural (L1), schema and rule checks (L2), LLM-based semantic validation with Llama 3 (L3)',
       'Hybrid retrieval: graph traversal combined with semantic scoring',
       'Temporal reasoning over time-stamped facts',
-      'Evaluation on BC5CDR (biomedical relation extraction) and HotpotQA (multi-hop QA)',
+      'Evaluated on BC5CDR (biomedical), WebNLG (cross-domain) and HotpotQA (multi-hop QA), using Llama-3.1-8B via Groq and MiniLM sentence embeddings',
     ],
     reportedResults: {
-      verifiedAgainstPaper: false,
-      source: 'LinkedIn presentation post (self-reported)',
+      verifiedAgainstPaper: true,
+      source: 'Results as reported in the paper',
       items: [
-        '87.92% zero-shot F1 on BC5CDR',
-        '100% precision on BC5CDR',
-        '58% accuracy on HotpotQA multi-hop questions',
+        'BC5CDR biomedical entities: 87.92% F1 with 100% precision (78.3% recall), zero-shot',
+        'WebNLG cross-domain: 85.6% entity F1 (95.9% precision) across 15+ relation types',
+        'HotpotQA multi-hop QA: 58.0% accuracy on 50 questions (71.4% comparison, 52.8% bridge)',
+        'A raw-LLM baseline without schema guidance scores 0% on all three',
       ],
     },
+    figure: { src: '/work/kg-rag/architecture.webp', caption: 'Fig. 1 from the paper — the declarative JSON schema drives the validation pipeline, which feeds the temporal, graph and retrieval modules.' },
     links: [
       { label: 'Source code', href: 'https://github.com/Ashborne-lab/KG_RAG' },
       {
@@ -146,10 +149,8 @@ export const research: Research[] = [
       { label: 'Conference site', href: 'https://tibsconf.com/' },
     ],
     missing: [
-      'Full author list in order (only first authorship is confirmed publicly)',
       'Presentation date',
       'Final Springer LNNS volume, chapter DOI and page range once published',
-      'Check reported F1 / precision / accuracy against the camera-ready paper, then set reportedResults.verifiedAgainstPaper = true',
       'Link to the paper PDF or author copy, if the publisher allows it',
     ],
   },
@@ -181,20 +182,12 @@ export const research: Research[] = [
       'UV-C disinfection',
       'Solar-powered, low-cost design for small farmers',
     ],
+    figure: { src: '/work/onion-storage/architecture.webp', caption: 'System architecture from the paper: sensing, processing, action and communication layers.' },
     links: [
       { label: 'Read on arXiv', href: 'https://arxiv.org/abs/2601.10745' },
       { label: 'PDF', href: 'https://arxiv.org/pdf/2601.10745' },
       { label: 'Google Scholar', href: 'https://scholar.google.com/citations?user=J8bn5ZQAAAAJ&hl=en' },
     ],
-    bibtex: `@misc{kumar2026onion,
-  title         = {An IoT-Based Controlled Environment Storage for Prevention of Spoilage of Onion (Allium Cepa) During Post-Harvest with UV-C Disinfection},
-  author        = {Kumar, Shivam and Singh, Himanshu},
-  year          = {2026},
-  eprint        = {2601.10745},
-  archivePrefix = {arXiv},
-  primaryClass  = {eess.SP},
-  doi           = {10.48550/arXiv.2601.10745}
-}`,
     missing: [
       'Your specific contribution (e.g. hardware design, firmware, paper writing)',
       'Whether a prototype was built and tested; results, if any, beyond the stated design targets',
@@ -205,97 +198,32 @@ export const research: Research[] = [
 
 /* ── Open source ────────────────────────────────────────────────────── */
 
-export type Contribution = {
+export type OpenSourceWork = {
   project: string;
-  repo: string;
-  kind: 'Pull request' | 'Issue';
-  number: number;
-  title: string;
-  url: string;
-  status: 'Merged' | 'Open' | 'Closed';
-  opened: string;
-  merged?: string;
-  problem?: string;
-  implementation?: string[];
-  tests?: string[];
-  review?: string;
-  related?: Link[];
-  featured?: boolean;
+  what: string;
+  role: string;
+  status: string;
+  summary: string;
+  impact: string[];
+  link: Link;
 };
 
-// source: gh pr view / gh search prs --author Ashborne-lab (7 Dec 2026).
-// Add new upstream work at the top of this list.
-export const contributions: Contribution[] = [
+// source: GitHub (verified 7 Dec 2026). Written for readers, not reviewers: no PR numbers or code.
+export const openSource: OpenSourceWork[] = [
   {
     project: 'Kubeflow',
-    repo: 'kubeflow/docs-agent',
-    kind: 'Pull request',
-    number: 294,
-    title: 'fix(pipelines): stop shortcode stripping from deleting text between shortcodes',
-    url: 'https://github.com/kubeflow/docs-agent/pull/294',
-    status: 'Merged',
-    opened: '14 Nov 2026',
-    merged: '6 Dec 2026',
-    featured: true,
-    problem:
-      'The docs agent strips Hugo shortcodes from Kubeflow documentation before chunking it for retrieval. The first alternative of HUGO_SHORTCODE_RE, \\{\\{.*?%\\}\\}, could begin at any “{{”, so an angle-bracket shortcode such as {{< figure >}} matched lazily up to the next “%}}” later in the page, and everything in between was deleted before indexing.',
-    implementation: [
-      'Anchored the first alternative to “{{%”: \\{\\{%.*?%\\}\\}|\\{\\{.*?\\}\\} — a one-character change to the pattern, plus a comment explaining why the anchor matters.',
-      'Ran all 225 pages of kubeflow/website through parse_canonical_document() with the old and new pattern: text changed on 5 pages, all gains (970 characters), with no new leftover “{{”.',
-      'Found that the Installing Kubeflow page regained its missing provider rows.',
+    what: 'Docs Agent — the AI assistant that answers questions from the Kubeflow documentation',
+    role: 'Open-source contributor',
+    status: 'Fix merged upstream · Dec 2026',
+    summary:
+      'I found and fixed a bug in how the assistant prepares Kubeflow’s documentation: a clean-up step was silently deleting parts of pages before they were indexed, so the assistant could not answer questions about that content.',
+    impact: [
+      'Restored documentation content that was missing from the assistant’s knowledge base',
+      'Checked the fix against every page of the Kubeflow documentation before it was merged',
+      'Now working on further improvements to the assistant’s ingestion pipeline and to Kubeflow’s Spark tooling for AI agents',
     ],
-    tests: [
-      'New tests/test_canonical_rag_ingest.py with 5 unit tests (angle-then-percent, angle-then-angle, percent-then-percent, multi-paragraph, end-to-end parse).',
-      '3 of the 5 fail on main and pass with the fix.',
-      'Full suite: 165 passed, 69 skipped (previously 160 passed). ruff check and ruff format pass.',
-    ],
-    review:
-      'A reviewer called it a minimal fix, confirmed the tests cover the failing case end to end, and noted that pages gain the restored text after the next re-ingestion. The PR was labelled lgtm and approved, then merged.',
-    related: [{ label: 'Issue #293 (filed by me)', href: 'https://github.com/kubeflow/docs-agent/issues/293' }],
+    link: { label: 'Kubeflow on GitHub', href: 'https://github.com/kubeflow' },
   },
-  {
-    project: 'Kubeflow',
-    repo: 'kubeflow/docs-agent',
-    kind: 'Pull request',
-    number: 337,
-    title: 'fix(pipelines): keep fenced code unchanged when stripping Hugo shortcodes',
-    url: 'https://github.com/kubeflow/docs-agent/pull/337',
-    status: 'Open',
-    opened: '7 Dec 2026',
-    problem:
-      'Follow-up found while working on #294: shortcode stripping ran before fenced code was protected, so install commands lost their version values (export PIPELINE_VERSION=) and Go template arguments were emptied.',
-    implementation: [
-      'New _split_code_fences() splits text into code and prose segments using the parser’s own fence rules (indented, ~~~ and info-string fences; CommonMark closing rule).',
-      'Shortcodes are stripped only from prose; code segments are returned unchanged and line structure is preserved.',
-    ],
-    tests: ['5 new tests in tests/test_canonical_rag_ingest.py.'],
-    related: [{ label: 'Issue #336 (filed by me)', href: 'https://github.com/kubeflow/docs-agent/issues/336' }],
-  },
-  {
-    project: 'Kubeflow',
-    repo: 'kubeflow/mcp-apache-spark-history-server',
-    kind: 'Pull request',
-    number: 275,
-    title: 'fix(discovery): report unreachable servers instead of "not found"',
-    url: 'https://github.com/kubeflow/mcp-apache-spark-history-server/pull/275',
-    status: 'Open',
-    opened: '7 Dec 2026',
-    problem:
-      'When a Spark History Server was down, timing out or rejecting auth, application discovery treated every error as a 404, so AI agents were told the application ID did not exist.',
-    implementation: [
-      'Only NotFoundException now counts as “not on this server”; other errors are logged and collected per server.',
-      'The final error lists the servers that could not be checked, formatted without leaking API headers such as cookies.',
-    ],
-    related: [{ label: 'Issue #274 (filed by me)', href: 'https://github.com/kubeflow/mcp-apache-spark-history-server/issues/274' }],
-  },
-];
-
-/** Bug reports filed upstream (issues without a PR from me yet). */
-export const upstreamIssues: Contribution[] = [
-  { project: 'Mesa', repo: 'mesa/mesa-llm', kind: 'Issue', number: 380, title: 'generate_obs() leaves out agents in the observer’s own cell on grid spaces', url: 'https://github.com/mesa/mesa-llm/issues/380', status: 'Open', opened: '7 Dec 2026' },
-  { project: 'Mesa', repo: 'mesa/mesa-llm', kind: 'Issue', number: 366, title: '@tool marks parameters with default values as required in the tool schema', url: 'https://github.com/mesa/mesa-llm/issues/366', status: 'Open', opened: '14 Nov 2026' },
-  { project: 'Gemini CLI', repo: 'google-gemini/gemini-cli', kind: 'Issue', number: 30299, title: 'run_shell_command still strips double quotes on Windows without PowerShell 7', url: 'https://github.com/google-gemini/gemini-cli/issues/30299', status: 'Open', opened: '14 Nov 2026' },
-  { project: 'OWASP Nest', repo: 'OWASP/Nest', kind: 'Issue', number: 5843, title: 'NestBot @mention answers only the first text fragment of the message', url: 'https://github.com/OWASP/Nest/issues/5843', status: 'Open', opened: '14 Nov 2026' },
 ];
 
 /* ── Experience ─────────────────────────────────────────────────────── */
@@ -412,8 +340,8 @@ export const ventures: Venture[] = [
       'Phone sign-in with one-time codes and rotating refresh tokens',
     ],
     responsibilities: [
-      'Built the foundation as an 8-part stack of pull requests: monorepo scaffold and waitlist API, API contracts, matching engine, data model and weekly batch job, authentication, intro-cards API, WebSocket chat gateway and the web app screens',
-      'Set up CI: ruff, mypy, pytest on real Postgres and Redis, ESLint, tsc, Vitest, dependency audits and Docker builds',
+      'Built the platform foundation end to end: waitlist, the matching engine and its weekly batch, phone sign-in, intro cards, real-time chat and the web app',
+      'Set up automated testing and checks across the backend and the web app',
     ],
     decisions: [
       'Two-sided scoring: directional scores combined with a weighted harmonic mean, then a max-weight weekly assignment with caps and repeat-avoidance.',
@@ -421,7 +349,7 @@ export const ventures: Venture[] = [
       'Privacy by default: contact details encrypted and HMAC-hashed, under-18 sign-ups never stored, access tokens kept in memory only.',
     ],
     stack: ['Python', 'FastAPI', 'PostgreSQL + pgvector', 'Redis', 'Next.js', 'WebSockets', 'Docker'],
-    progress: 'Pre-launch. The foundation is built and in review.',
+    progress: 'Pre-launch. The platform foundation is built.',
     url: null,
     missing: ['The problem in your own words', 'Public website or waitlist link, when there is one', 'Screenshots (optional)'],
   },
@@ -452,8 +380,8 @@ export type Project = {
   researchId?: string;
   /** Cover image for the 3D gallery screen, e.g. '/work/revok/cover.jpg' (put files in /public). Empty → a cover slot is shown. */
   cover?: string;
-  /** Screenshots / figures for the case study, e.g. ['/work/revok/01.jpg']. Empty slots are shown as boxes to fill. */
-  media?: string[];
+  /** Screenshots / figures for the case study (files in /public). Empty slots are shown as boxes to fill. */
+  media?: { src: string; caption: string }[];
   missing: string[];
 };
 
@@ -468,7 +396,7 @@ export const projects: Project[] = [
       'A lightweight framework that turns raw text into a schema-validated knowledge graph and answers questions with hybrid graph-plus-semantic retrieval — new domains need a schema file, not new code.',
     role: 'First author; designed and built the framework',
     // source: github.com/Ashborne-lab/KG_RAG README
-    stack: ['TypeScript', 'Node.js 20', 'Llama 3.1 (Groq)', 'Graphology', 'JSON Schema'],
+    stack: ['TypeScript', 'Node.js', 'Llama 3.1 8B (Groq)', 'MiniLM embeddings', 'Graphology', 'JSON Schema'],
     pipeline: ['Raw text', 'Entity extraction', 'Relationship extraction', 'L1–L3 validation', 'Knowledge graph', 'Hybrid retrieval', 'Answer'],
     problem:
       'Knowledge-graph RAG pipelines are usually rebuilt for each domain: new extractors, new validation code, new retrieval logic. That makes them slow to adapt and easy to break.',
@@ -490,10 +418,20 @@ export const projects: Project[] = [
       'LLM extraction produces malformed or off-schema triples; the validation cascade rejects them early rather than letting them reach retrieval.',
       'Supporting very different domains without per-domain code paths.',
     ],
-    results: ['Presented at TIBS 2026; Springer proceedings publication forthcoming.'],
+    results: [
+      'BC5CDR: 87.92% entity F1 with 100% precision, zero-shot — within about 2 points of fine-tuned BioBERT',
+      'WebNLG: 85.6% entity F1 across 15+ relation types with only a schema change',
+      'HotpotQA: 58.0% multi-hop accuracy; a raw-LLM baseline scores 0%',
+      'Presented at TIBS 2026; Springer proceedings publication forthcoming.',
+    ],
     links: [{ label: 'Source code', href: 'https://github.com/Ashborne-lab/KG_RAG' }],
     researchId: 'kg-rag',
-    missing: ['Evaluation results verified against the final paper', 'An architecture figure from the paper (optional)'],
+    cover: '/work/kg-rag/graph.webp',
+    media: [
+      { src: '/work/kg-rag/architecture.webp', caption: 'System architecture (Fig. 1 of the paper)' },
+      { src: '/work/kg-rag/graph.webp', caption: 'A retrieved neighbourhood in the knowledge graph built from Wikipedia passages (HotpotQA)' },
+    ],
+    missing: [],
   },
   {
     slug: 'onion-storage',
@@ -524,6 +462,12 @@ export const projects: Project[] = [
       { label: 'PDF', href: 'https://arxiv.org/pdf/2601.10745' },
     ],
     researchId: 'onion-storage',
+    cover: '/work/onion-storage/fans.webp',
+    media: [
+      { src: '/work/onion-storage/architecture.webp', caption: 'System architecture: sensing, processing, action and communication layers' },
+      { src: '/work/onion-storage/fans.webp', caption: 'Simulation: fans switch on once the temperature passes 30 °C' },
+      { src: '/work/onion-storage/uvc.webp', caption: 'Simulation: the UV-C lamp activates when humidity exceeds its threshold' },
+    ],
     missing: ['Your specific contribution', 'Prototype photos or measured results, if any'],
   },
   {
@@ -551,36 +495,28 @@ export const projects: Project[] = [
   {
     slug: 'kubeflow',
     title: 'Kubeflow Open Source',
-    kicker: 'RAG ingestion · MCP · Upstream fixes',
+    kicker: 'Open source · AI documentation assistant',
     category: 'Open source',
     year: '2026',
     summary:
-      'Fixes to the ingestion pipeline of Kubeflow’s documentation agent — the merged PR #294 restored documentation text that was being silently deleted before indexing — plus follow-up work on code-fence handling and Spark History Server discovery.',
-    role: 'Contributor — issue reporter and PR author',
-    stack: ['Python', 'Regex', 'pytest', 'ruff', 'MCP'],
-    pipeline: ['kubeflow/website docs', 'Hugo shortcode stripping', 'Canonical parse', 'Chunking', 'Vector index', 'Docs agent'],
+      'Contributing to Kubeflow’s AI documentation assistant: I found and fixed a bug that was silently deleting documentation content before it reached the assistant, and the fix was merged upstream.',
+    role: 'Open-source contributor',
+    stack: ['Python', 'RAG pipelines', 'Automated testing', 'MCP'],
+    pipeline: ['Kubeflow docs', 'Clean-up step (fixed)', 'Split into passages', 'Search index', 'AI docs assistant'],
     problem:
-      'A regular expression meant to remove Hugo shortcodes could match across shortcodes and delete real documentation text, so the agent could not retrieve it.',
-    context: 'kubeflow/docs-agent powers the AI documentation assistant for the Kubeflow website.',
+      'Kubeflow’s Docs Agent answers questions from the project’s documentation. The clean-up step that prepares each page was removing more than it should — whole passages between certain formatting tags — so that content never reached the assistant.',
+    context: 'Kubeflow is the open-source machine-learning platform for Kubernetes; the Docs Agent is its AI assistant for the documentation.',
     implementation: [
-      'Reported the bug (issue #293) with a minimal reproduction.',
-      'Anchored the regex alternative so each shortcode only matches to its own closing delimiter.',
-      'Measured the effect on all 225 pages of kubeflow/website: text gains on 5 pages, no regressions.',
+      'Traced missing answers back to the clean-up step and reported the bug with a minimal example',
+      'Made a small, targeted fix so the clean-up removes only formatting, never content',
+      'Added automated tests and checked the result against every documentation page',
     ],
     challenges: [
-      'Proving a one-character change is safe across a real corpus, not just unit tests.',
-      'Keeping scope tight: the code-fence problem found along the way became a separate issue (#336) and PR (#337).',
+      'Showing that a very small change is safe across the whole documentation set, not just in tests',
+      'Keeping the change focused: a related problem found along the way was handled separately',
     ],
-    results: [
-      'PR #294 merged on 6 Dec 2026 (labels: lgtm, approved).',
-      '5 new unit tests; full suite 165 passed.',
-      'Follow-ups open: docs-agent #337 and mcp-apache-spark-history-server #275.',
-    ],
-    links: [
-      { label: 'PR #294 (merged)', href: 'https://github.com/kubeflow/docs-agent/pull/294' },
-      { label: 'PR #337 (open)', href: 'https://github.com/kubeflow/docs-agent/pull/337' },
-      { label: 'PR #275 (open)', href: 'https://github.com/kubeflow/mcp-apache-spark-history-server/pull/275' },
-    ],
+    results: ['Fix reviewed and merged upstream in December 2026', 'Documentation content restored to the assistant', 'Further improvements in progress'],
+    links: [{ label: 'Kubeflow on GitHub', href: 'https://github.com/kubeflow' }],
     missing: [],
   },
   {
@@ -623,6 +559,12 @@ export const projects: Project[] = [
     stack: ['React', 'TypeScript', 'Node.js', 'Express 5', 'PostgreSQL', 'Drizzle ORM', 'OpenAPI', 'Vercel / Render / Neon'],
     pipeline: ['Website scan', 'Readiness score', 'Consent SDK', 'Hash-chained ledger', 'Privacy Center', 'Signed webhooks'],
     links: [{ label: 'www.revok.site', href: 'https://www.revok.site' }],
+    cover: '/work/revok/home.webp',
+    media: [
+      { src: '/work/revok/home.webp', caption: 'Landing page: “DPDP compliance is engineering, not a PDF”' },
+      { src: '/work/revok/consent-notice.webp', caption: 'The consent SDK’s multilingual notice on a demo checkout' },
+      { src: '/work/revok/sign-in.webp', caption: 'Workspace sign-in' },
+    ],
     missing: [],
   },
   {
@@ -637,6 +579,11 @@ export const projects: Project[] = [
     stack: ['Python', 'FastAPI', 'PostgreSQL + pgvector', 'Redis', 'Next.js', 'WebSockets', 'Docker'],
     pipeline: ['Profiles & vectors', 'Reciprocal scoring', 'Weekly assignment', 'Intro cards', 'Mutual accept', 'Real-time chat'],
     links: [],
+    cover: '/work/sparklink/intros.webp',
+    media: [
+      { src: '/work/sparklink/intros.webp', caption: 'Weekly intro cards built around shared interests (demo profiles)' },
+      { src: '/work/sparklink/chat.webp', caption: 'Real-time chat once both people accept (demo profiles)' },
+    ],
     missing: [],
   },
 ];

@@ -33,19 +33,27 @@ export function Pipeline({ steps, label }: { steps: string[]; label: string }) {
 }
 
 /** Image box: shows the image when `src` is set, otherwise an empty slot naming the file to add. */
-export function MediaSlot({ src, alt, path, ratio = '16 / 10' }: { src?: string; alt: string; path: string; ratio?: string }) {
-  return (
-    <figure className={`media ${src ? '' : 'media-empty'}`} style={{ aspectRatio: ratio }}>
-      {src ? (
-        // eslint-disable-next-line @next/next/no-img-element
+/**
+ * An image with an optional caption. Without `src` it renders an empty slot naming the file
+ * to add — in `npm run dev` only; production never shows unfinished boxes.
+ */
+export function MediaSlot({ src, alt, path, caption, ratio = '16 / 10' }: { src?: string; alt: string; path: string; caption?: string; ratio?: string }) {
+  if (!src && process.env.NODE_ENV === 'production') return null;
+  if (src)
+    return (
+      <figure className="media media-filled">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={src} alt={alt} loading="lazy" />
-      ) : (
-        <figcaption className="hud">
-          <span className="accent">Image slot</span>
-          <span>{alt}</span>
-          <code>{path}</code>
-        </figcaption>
-      )}
+        {caption && <figcaption>{caption}</figcaption>}
+      </figure>
+    );
+  return (
+    <figure className="media media-empty" style={{ aspectRatio: ratio }}>
+      <figcaption className="hud">
+        <span className="accent">Image slot</span>
+        <span>{alt}</span>
+        <code>{path}</code>
+      </figcaption>
     </figure>
   );
 }

@@ -1,4 +1,4 @@
-import { contributions, education, experience, profile, projects, research, seeking } from '@/content/site';
+import { education, experience, openSource, profile, projects, research, seeking } from '@/content/site';
 
 /**
  * Deterministic portfolio guide: keyword intents whose answers are assembled
@@ -7,8 +7,6 @@ import { contributions, education, experience, profile, projects, research, seek
 export type Answer = { text: string; links: { label: string; href: string }[] };
 type Intent = { q: string; keywords: string[]; answer: Answer };
 
-const merged = contributions.filter((c) => c.status === 'Merged');
-const open = contributions.filter((c) => c.status === 'Open');
 
 export const intents: Intent[] = [
   {
@@ -32,10 +30,13 @@ export const intents: Intent[] = [
   },
   {
     q: 'What has he contributed to Kubeflow?',
-    keywords: ['kubeflow', 'open', 'source', 'opensource', 'pr', 'pull', 'contribution', 'contributions', 'github', 'merged', 'upstream'],
+    keywords: ['kubeflow', 'open', 'source', 'opensource', 'contribution', 'contributions', 'contributed', 'github', 'merged', 'upstream'],
     answer: {
-      text: `${merged.map((c) => `Merged: ${c.repo} #${c.number} — ${c.title} (merged ${c.merged}).`).join(' ')} ${open.length} more pull request${open.length === 1 ? ' is' : 's are'} open: ${open.map((c) => `${c.repo} #${c.number}`).join(', ')}.`,
-      links: [{ label: 'Open-source timeline', href: '/#open-source' }, ...merged.map((c) => ({ label: `PR #${c.number}`, href: c.url }))],
+      text: `${openSource[0].project} (${openSource[0].status}): ${openSource[0].summary}`,
+      links: [
+        { label: 'Open source', href: '/#open-source' },
+        { label: 'Kubeflow case study', href: '/work/kubeflow' },
+      ],
     },
   },
   {

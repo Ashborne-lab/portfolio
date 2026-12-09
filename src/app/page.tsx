@@ -7,18 +7,15 @@ import CopyEmail from '@/components/CopyEmail';
 import AskButton from '@/components/AskButton';
 import { ExtLink, MediaSlot, Missing, SectionHead, Status } from '@/components/bits';
 import {
-  contributions,
   education,
+  openSource,
   experience,
   profile,
   projects,
   research,
   seeking,
-  upstreamIssues,
   ventures,
 } from '@/content/site';
-
-const merged = contributions.filter((c) => c.status === 'Merged');
 
 export default function Home() {
   const cvHref = profile.cv ?? `mailto:${profile.email}?subject=CV%20request`;
@@ -121,6 +118,17 @@ export default function Home() {
                     )}
                   </dl>
                   <p className="paper-abstract">{r.abstract}</p>
+                  {r.reportedResults?.verifiedAgainstPaper && (
+                    <div className="paper-results">
+                      <p className="hud accent">Results</p>
+                      <ul className="hud-list">
+                        {r.reportedResults.items.map((x) => (
+                          <li key={x}>{x}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {r.figure && <MediaSlot src={r.figure.src} alt={r.figure.caption} caption={r.figure.caption} path="" />}
                   <div className="paper-links">
                     <Link className="btn hud" href={`/work/${r.slug}`}>
                       Method &amp; details →
@@ -131,14 +139,6 @@ export default function Home() {
                       </ExtLink>
                     ))}
                   </div>
-                  {r.bibtex && (
-                    <details className="bib">
-                      <summary className="hud">Cite (BibTeX)</summary>
-                      <pre>
-                        <code>{r.bibtex}</code>
-                      </pre>
-                    </details>
-                  )}
                   <Missing items={r.missing} />
                 </div>
               </article>
@@ -149,80 +149,32 @@ export default function Home() {
         {/* ── Open source ──────────────────────────────────── */}
         <section id="open-source" className="section" data-formation="2" data-dim="0.14" data-place="3.6,0" aria-labelledby="oss-title">
           <SectionHead index="03" kicker="Open source" title={<span id="oss-title">Upstream, in the open</span>}>
-            <p>Contributions to Kubeflow, the open-source ML platform on Kubernetes. Statuses come from GitHub; the timeline grows from one data file.</p>
+            <p>Contributing to Kubeflow, the open-source machine-learning platform for Kubernetes.</p>
           </SectionHead>
-          <ol className="timeline">
-            {contributions.map((c) => (
-              <li key={c.url} className={`tl ${c.featured ? 'tl-featured' : ''}`} data-reveal>
-                <span className="tl-node" aria-hidden="true" />
-                <div className="tl-head">
-                  <p className="hud tl-meta">
-                    {c.repo} · #{c.number} · opened {c.opened}
-                    {c.merged && ` · merged ${c.merged}`}
-                  </p>
-                  <Status value={c.status} />
-                </div>
-                <h3 className="tl-title">
-                  <ExtLink href={c.url}>{c.title}</ExtLink>
-                </h3>
-                {c.problem && <p className="tl-problem">{c.problem}</p>}
-                {c.featured && (
-                  <div className="tl-detail glass">
-                    {c.implementation && (
-                      <div>
-                        <h4 className="hud">→ Implementation</h4>
-                        <ul>
-                          {c.implementation.map((x) => (
-                            <li key={x}>{x}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {c.tests && (
-                      <div>
-                        <h4 className="hud">→ Tests</h4>
-                        <ul>
-                          {c.tests.map((x) => (
-                            <li key={x}>{x}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {c.review && (
-                      <div>
-                        <h4 className="hud">→ Review</h4>
-                        <p>{c.review}</p>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {c.related && (
-                  <p className="tl-related hud">
-                    {c.related.map((l) => (
-                      <ExtLink key={l.href} href={l.href}>
-                        {l.label} ↗
-                      </ExtLink>
-                    ))}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ol>
-          <div className="issues" data-reveal>
-            <h3 className="hud issues-title">Bugs reported upstream</h3>
-            <ul>
-              {upstreamIssues.map((c) => (
-                <li key={c.url}>
-                  <ExtLink href={c.url}>
-                    <span className="hud">
-                      {c.repo} #{c.number}
-                    </span>
-                    <span>{c.title}</span>
-                    <Status value={c.status} />
+          <div className="oss">
+            {openSource.map((o) => (
+              <article key={o.project} className="oss-card glass" data-reveal>
+                <p className="hud venture-n">
+                  <span className="accent">{o.project}</span> · {o.role}
+                </p>
+                <h3 className="oss-title">{o.what}</h3>
+                <Status value={o.status} />
+                <p className="oss-summary">{o.summary}</p>
+                <ul className="hud-list">
+                  {o.impact.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+                <p className="venture-links">
+                  <Link className="btn hud" href="/work/kubeflow">
+                    Case study →
+                  </Link>
+                  <ExtLink className="btn-text hud" href={o.link.href}>
+                    {o.link.label} ↗
                   </ExtLink>
-                </li>
-              ))}
-            </ul>
+                </p>
+              </article>
+            ))}
           </div>
         </section>
 
@@ -324,9 +276,7 @@ export default function Home() {
                 </div>
                 <div>
                   <dt className="hud">Open source</dt>
-                  <dd>
-                    Kubeflow — {merged.length} merged PR, {contributions.length - merged.length} open
-                  </dd>
+                  <dd>Kubeflow contributor — fix merged upstream</dd>
                 </div>
                 <div>
                   <dt className="hud">Research</dt>
