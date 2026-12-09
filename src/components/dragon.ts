@@ -33,6 +33,8 @@ import {
 import { createTimeline } from 'animejs';
 import type { Layer, LayerCtx } from './field';
 import { GALLERY_A, GALLERY_H, galleryScale } from './gallery';
+import { loadSet, proceduralMembrane, proceduralScales } from './dragon-textures';
+import { dragonTextures } from '@/content/site';
 
 const R = 1.22; // ring radius
 const COIL_R = 0.36; // radius of the descending coil
@@ -179,9 +181,9 @@ function membraneAttrs(g: BufferGeometry, reach: number) {
 /* ── shaders ───────────────────────────────────────────────────────── */
 
 const skinVS = /* glsl */ `
-  uniform float uTime;
+  uniform float uTime, uAlong;
   attribute float aU; attribute float aV; attribute vec3 aWave;
-  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv; varying vec2 vUv; varying vec3 vVP;
   void main() {
     vec3 p = position;
     // a slow travelling wave down the coil; the ring stays still
@@ -189,38 +191,60 @@ const skinVS = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vN = normalize(normalMatrix * normal);
     vV = normalize(-mv.xyz);
+    vVP = mv.xyz;
     vU = aU; vVv = aV;
+    // texture coords: the body maps around × along (scales shrink as the tail thins);
+    // head, horns and bones use object position
+    vUv = aU > 0.0 ? vec2(aV, aU * uAlong) : vec2(position.x + position.z, position.y) * 7.0;
     gl_Position = projectionMatrix * mv;
   }
 `;
 
+// normal mapping without tangents (screen-space derivatives), as in three.js
+const PERTURB = /* glsl */ `
+  vec3 perturbNormal(vec3 eyePos, vec3 n, vec3 mapN, vec2 uv) {
+    vec3 q0 = dFdx(eyePos); vec3 q1 = dFdy(eyePos);
+    vec2 st0 = dFdx(uv); vec2 st1 = dFdy(uv);
+    vec3 q1perp = cross(q1, n); vec3 q0perp = cross(n, q0);
+    vec3 T = q1perp * st0.x + q0perp * st1.x;
+    vec3 B = q1perp * st0.y + q0perp * st1.y;
+    float det = max(dot(T, T), dot(B, B));
+    float sc = det == 0.0 ? 0.0 : inversesqrt(det);
+    return normalize(T * (mapN.x * sc) + B * (mapN.y * sc) + mapN.z * n);
+  }
+`;
+
 const skinFS = /* glsl */ `
-  uniform float uTime, uReveal, uOpacity, uEnergy, uScaleRep;
-  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv;
+  uniform float uTime, uReveal, uOpacity, uEnergy, uNormalStrength;
+  uniform sampler2D tScaleN, tScaleC, tScaleR;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vVv; varying vec2 vUv; varying vec3 vVP;
+  ${PERTURB}
   vec3 film(float x) { return 0.5 + 0.5 * cos(6.28318 * (x + vec3(0.0, 0.33, 0.67))); }
   void main() {
     if (vU > uReveal) discard;
-    vec3 n = gl_FrontFacing ? vN : -vN;
+    vec3 n0 = gl_FrontFacing ? vN : -vN;
+    vec3 mapN = texture2D(tScaleN, vUv).xyz * 2.0 - 1.0;
+    mapN.xy *= uNormalStrength;
+    vec3 n = perturbNormal(vVP, n0, mapN, vUv);
     float ndv = max(dot(n, vV), 0.0);
-    // overlapping scales: offset rows, each scale catches light on its lower edge
-    vec2 sc = vec2(vU * uScaleRep, vVv * 16.0);
-    sc.x += step(1.0, mod(floor(sc.y), 2.0)) * 0.5;
-    vec2 f = fract(sc) - 0.5;
-    float d = length(f * vec2(1.0, 1.35));
-    float scale = smoothstep(0.5, 0.05, d);
-    float edge = smoothstep(0.3, 0.47, d);
-    // midnight blue-black with a violet cast in the scale centres
-    vec3 col = vec3(0.012, 0.016, 0.045) + vec3(0.03, 0.02, 0.085) * scale;
-    // sheen: violet-blue, strongest towards the silhouette
-    float rim = pow(1.0 - ndv, 2.8);
+    vec3 albedo = texture2D(tScaleC, vUv).rgb;
+    float rough = texture2D(tScaleR, vUv).r;
+    // midnight base from the colour map, lifted a touch so the scales read
+    vec3 col = albedo * 2.4 + vec3(0.004, 0.006, 0.018);
+    // soft environment light (sky above, violet bounce below) so every scale reads, not only the glints
+    col += albedo * mix(vec3(0.5, 0.45, 1.1), vec3(1.2, 1.4, 2.2), 0.5 + 0.5 * n.y) * 0.9;
+    // sheen: violet-blue towards the silhouette
+    float rim = pow(1.0 - max(dot(n0, vV), 0.0), 2.8);
     vec3 sheen = mix(vec3(0.16, 0.14, 0.42), vec3(0.18, 0.3, 0.62), 0.5 + 0.5 * sin(uTime * 0.4 + vU * 8.0));
     col += sheen * rim * 0.6;
-    col += mix(film(rim + vU * 2.0 + uTime * 0.05), vec3(0.55, 0.6, 0.95), 0.7) * pow(1.0 - ndv, 6.0) * 0.4;
-    col += vec3(0.05, 0.06, 0.13) * max(n.y, 0.0);
-    // cold key light glinting on scale edges
+    col += mix(film(rim + vU * 2.0 + uTime * 0.05), vec3(0.55, 0.6, 0.95), 0.7) * pow(1.0 - ndv, 6.0) * 0.35;
+    col += vec3(0.04, 0.05, 0.11) * max(n.y, 0.0);
+    // cold key + soft fill; roughness sets highlight size and strength
     vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
-    float spec = pow(max(dot(reflect(-L, n), vV), 0.0), 48.0);
-    col += vec3(0.7, 0.82, 1.0) * spec * (0.35 + edge * 1.1);
+    vec3 F = normalize(vec3(0.6, -0.2, 0.7));
+    float gloss = 1.0 - rough;
+    col += vec3(0.72, 0.84, 1.0) * pow(max(dot(reflect(-L, n), vV), 0.0), mix(10.0, 110.0, gloss)) * mix(0.15, 1.5, gloss);
+    col += vec3(0.4, 0.35, 0.9) * pow(max(dot(reflect(-F, n), vV), 0.0), mix(6.0, 40.0, gloss)) * 0.18 * gloss;
     // shadow energy flowing down the body
     float pulse = smoothstep(0.93, 1.0, sin(vU * 160.0 - uTime * 2.8) * 0.5 + 0.5);
     col += vec3(0.4, 0.26, 0.95) * pulse * (0.15 + rim * 0.7) * uEnergy * step(0.0001, vU);
@@ -233,27 +257,34 @@ const skinFS = /* glsl */ `
 // translucent membrane (wings, fin, frills): dark near the bones, violet where light passes through
 const membraneVS = /* glsl */ `
   attribute float aU; attribute float aV;
-  varying vec3 vN; varying vec3 vV; varying float vU; varying float vT; varying vec2 vP;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vT; varying vec2 vP; varying vec3 vVP;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
-    vU = aU; vT = aV; vP = position.xy;
+    vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vVP = mv.xyz;
+    vU = aU; vT = aV; vP = position.xy * 2.2;
     gl_Position = projectionMatrix * mv;
   }
 `;
 const membraneFS = /* glsl */ `
   uniform float uTime, uReveal, uOpacity, uEnergy;
-  varying vec3 vN; varying vec3 vV; varying float vU; varying float vT; varying vec2 vP;
+  uniform sampler2D tMemN, tMemR;
+  varying vec3 vN; varying vec3 vV; varying float vU; varying float vT; varying vec2 vP; varying vec3 vVP;
+  ${PERTURB}
   void main() {
     if (vU > uReveal) discard;
-    vec3 n = gl_FrontFacing ? vN : -vN;
+    vec3 n0 = gl_FrontFacing ? vN : -vN;
+    vec3 n = perturbNormal(vVP, n0, texture2D(tMemN, vP).xyz * 2.0 - 1.0, vP);
     float ndv = abs(dot(n, vV));
+    float mrough = texture2D(tMemR, vP).r;
     // light through the membrane grows towards the outer edge (vT: 0 at the bone, 1 at the edge)
     float thru = smoothstep(0.25, 1.0, vT);
     // leathery and dark; light only bleeds through the thin outer membrane
     vec3 col = mix(vec3(0.008, 0.01, 0.028), vec3(0.09, 0.07, 0.24), thru);
     col += vec3(0.18, 0.22, 0.55) * pow(1.0 - ndv, 3.0) * 0.3;
     col += vec3(0.32, 0.22, 0.8) * smoothstep(0.94, 1.0, vT) * 0.25 * uEnergy; // rim glow on the edge
+    // the wrinkles catch the key light
+    vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
+    col += vec3(0.5, 0.55, 0.95) * pow(max(dot(reflect(-L, n), vV), 0.0), 24.0) * (1.0 - mrough) * 0.35;
     gl_FragColor = vec4(col, uOpacity * mix(0.97, 0.8, thru));
   }
 `;
@@ -468,6 +499,9 @@ function buildFin(curve: CatmullRomCurve3, frames: ReturnType<CatmullRomCurve3['
 
 export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects: number }): Layer {
   const curve = bodyCurve();
+  // scale + membrane maps: uploaded files if listed in site.ts, otherwise generated
+  const scales = loadSet(dragonTextures.scales, proceduralScales());
+  const membrane = loadSet(dragonTextures.membrane, proceduralMembrane());
   const anim = { reveal: 0, head: 0, eyes: 0, energy: 0, wings: 0, flip: 1 };
   const uniforms = {
     uTime: { value: 0 },
@@ -475,7 +509,13 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
     uOpacity: { value: 1 },
     uEnergy: { value: 0 },
     uEyes: { value: 0 },
-    uScaleRep: { value: 1400 },
+    uAlong: { value: curve.getLength() / 0.75 },
+    uNormalStrength: { value: 1.7 },
+    tScaleN: { value: scales.normal },
+    tScaleC: { value: scales.color },
+    tScaleR: { value: scales.roughness },
+    tMemN: { value: membrane.normal },
+    tMemR: { value: membrane.roughness },
   };
   const skinMat = new ShaderMaterial({ uniforms, vertexShader: skinVS, fragmentShader: skinFS, transparent: true, side: DoubleSide });
   const memMat = new ShaderMaterial({ uniforms, vertexShader: membraneVS, fragmentShader: membraneFS, transparent: true, side: DoubleSide, depthWrite: false });
@@ -607,6 +647,7 @@ export function createDragon(ctx: LayerCtx, opts: { introDelay: number; projects
       root.traverse((o) => (o as Mesh).geometry?.dispose?.());
       skinMat.dispose();
       memMat.dispose();
+      for (const t of [scales.normal, scales.color, scales.roughness, membrane.normal, membrane.roughness]) t?.dispose();
     },
   };
 }

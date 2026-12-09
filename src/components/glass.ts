@@ -9,6 +9,7 @@
  *   liquid ripple.
  */
 import { Mesh, ShaderMaterial, SphereGeometry, type Texture, type Vector2 } from 'three';
+import { BEAM } from './beam';
 
 export const NOISE = /* glsl */ `
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -33,6 +34,7 @@ export const SWIRL_FS = /* glsl */ `
   uniform float uTime, uScroll, uAspect, uHue;
   varying vec2 vUv;
   ${NOISE}
+  ${BEAM}
   mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
   void main() {
     // Calm stage: a near-black base lit by large, soft washes at the edges.
@@ -52,6 +54,8 @@ export const SWIRL_FS = /* glsl */ `
     col += bl * pow(smoothstep(0.9, 0.0, length((uv - vec2(-0.02, -0.04)) * vec2(uAspect * 0.8, 1.0))), 1.7) * 0.75;
     col += br * pow(smoothstep(0.8, 0.0, length((uv - vec2(1.05, 0.3)) * vec2(uAspect * 0.8, 1.0))), 2.0) * 0.4;
     col *= 0.86 + haze * 0.28;
+    // the light shaft: faint volumetric haze, textured by the moving noise
+    col += vec3(0.07, 0.095, 0.105) * beam(uv, uAspect) * (0.45 + haze * 0.9);
     gl_FragColor = vec4(col, 1.0);
   }
 `;

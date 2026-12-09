@@ -34,6 +34,7 @@ import {
 import { BLIT_FS, COPY_FS, FULLSCREEN_VS, SWIRL_FS, createOrb } from './glass';
 import { workPresence } from './work-progress';
 import { onFrame } from './ticker';
+import { BEAM } from './beam';
 
 export type Layer = { update(dt: number, time: number): void; dispose(): void };
 
@@ -215,56 +216,68 @@ const linesFS = /* glsl */ `
   }
 `;
 
-// dust, two populations (aSeed < 0.3 → ambient, else vortex):
-//  · ambient: sparse fine motes over the whole scene that drift and fly towards the camera
-//    as the page scrolls (the "dive"), with a soft depth-of-field bokeh
-//  · vortex: a dense, colourful swirl around the gallery spine, shown only in the gallery
+// dust, two populations (aSeed < 0.72 → ambient, else vortex):
+//  · ambient: fine, irregular motes drifting on their own slow paths with a little jitter;
+//    they brighten inside the light shaft and fly gently towards the camera on scroll
+//  · vortex: a finer colourful swirl around the dragon's coil, only in the gallery
 const dustVS = /* glsl */ `
-  uniform float uTime, uDim, uScroll, uVortex, uDpr;
+  uniform float uTime, uDim, uScroll, uVortex, uDpr, uAspect;
   attribute float aSeed;
-  varying float vA; varying float vRing; varying vec3 vCol;
+  varying float vA; varying float vRing; varying vec3 vCol; varying float vShape;
+  ${BEAM}
   void main() {
     vec3 p = position;
-    bool amb = aSeed < 0.45;
-    float r = length(p.xz);
-    float spin = amb ? 0.02 : 0.08 + 0.55 / (r + 0.35);
-    float a = atan(p.z, p.x) + uTime * spin + (amb ? 0.0 : uScroll * 0.0009 / (r + 0.3));
-    p.xz = vec2(cos(a), sin(a)) * r;
-    p.y = mod(p.y + uTime * (amb ? 0.05 : 0.12 + aSeed * 0.1) + 5.0, 10.0) - 5.0;
-    if (amb) p.z = mod(p.z + uScroll * 0.0028 + 9.0, 12.0) - 9.0;
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float blur = clamp(abs(-mv.z - 6.0) / 3.5, 0.0, 1.0);
+    bool amb = aSeed < 0.72;
     float k = fract(aSeed * 7.13);
     if (amb) {
-      // bubbles: varied sizes, a few large out-of-focus discs, random sparkle flashes,
-      // and one shared colour wave so every shade shifts in sync
-      float tw = pow(0.5 + 0.5 * sin(uTime * (1.1 + k * 2.6) + aSeed * 90.0), 16.0);
-      float big = step(0.84, k);
-      gl_PointSize = (2.0 + k * 4.5 + big * (10.0 + 22.0 * blur) + tw * 7.0) * (6.0 / max(-mv.z, 0.5)) * uDpr;
-      vA = (mix(0.8, 0.2, blur) * (big > 0.5 ? 0.55 : 1.0) + tw * 0.9) * (0.55 + 0.45 * uDim);
-      float hue = fract(aSeed * 0.22 + uTime * 0.045 + p.y * 0.025);
-      vCol = 0.64 + 0.32 * cos(6.28318 * (hue + vec3(0.0, 0.16, 0.42)));
-      vCol = mix(vCol, vec3(1.0), tw * 0.6);
+      // slow individual drift + fine jitter (Brownian-like)
+      p += vec3(sin(uTime * 0.13 + aSeed * 40.0) * 0.3, 0.0, cos(uTime * 0.11 + aSeed * 25.0) * 0.25);
+      p += 0.025 * vec3(sin(uTime * 1.7 + aSeed * 91.0), sin(uTime * 1.3 + aSeed * 57.0), sin(uTime * 1.1 + aSeed * 33.0));
+      p.y = mod(p.y + uTime * (0.02 + k * 0.03) + 5.0, 10.0) - 5.0;
+      p.z = mod(p.z + uScroll * 0.0016 + 9.0, 12.0) - 9.0;
     } else {
-      gl_PointSize = (2.0 + blur * 10.0 * k + 2.0 * k) * (6.0 / max(-mv.z, 0.5)) * uDpr;
-      vA = mix(0.9, 0.2, blur) * uVortex;
-      vCol = k < 0.3 ? vec3(0.95, 0.42, 0.75) : k < 0.55 ? vec3(0.60, 0.50, 1.0) : k < 0.8 ? vec3(0.38, 0.92, 0.85) : vec3(0.95, 0.80, 0.42);
+      float r = length(p.xz);
+      float a = atan(p.z, p.x) + uTime * (0.08 + 0.5 / (r + 0.35)) + uScroll * 0.0009 / (r + 0.3);
+      p.xz = vec2(cos(a), sin(a)) * r;
+      p.y = mod(p.y + uTime * (0.1 + aSeed * 0.08) + 5.0, 10.0) - 5.0;
     }
-    vA *= smoothstep(0.2, 1.2, -mv.z);
-    vRing = amb ? max(blur, step(0.84, k) * 0.85) : blur;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
+    float depth = -mv.z;
+    float blur = clamp(abs(depth - 6.0) / 3.5, 0.0, 1.0);
+    vec2 suv = gl_Position.xy / gl_Position.w * 0.5 + 0.5;
+    float lit = beam(suv, uAspect);
+    vShape = aSeed;
+    if (amb) {
+      bool speck = k > 0.975; // a rare near, out-of-focus speck
+      float glint = pow(0.5 + 0.5 * sin(uTime * (0.7 + k * 1.9) + aSeed * 77.0), 40.0) * lit;
+      gl_PointSize = (speck ? 4.0 + blur * 9.0 : 1.0 + k * 2.2 + glint * 2.5) * (6.0 / max(depth, 0.5)) * uDpr;
+      vA = speck ? 0.07 : (0.16 + 0.3 * k) * (0.55 + 2.2 * lit) + glint * 0.8;
+      vA *= 0.6 + 0.4 * uDim;
+      vec3 dust = k < 0.86 ? vec3(0.86, 0.8, 0.68) : k < 0.93 ? vec3(0.55, 0.85, 0.82) : vec3(0.7, 0.62, 1.0);
+      vCol = mix(dust, vec3(1.0, 0.97, 0.9), lit * 0.5 + glint);
+      vRing = speck ? blur : 0.0;
+    } else {
+      gl_PointSize = (1.4 + k * 2.6) * (6.0 / max(depth, 0.5)) * uDpr;
+      vA = mix(0.6, 0.15, blur) * uVortex * (0.7 + 0.8 * lit);
+      vCol = k < 0.3 ? vec3(0.9, 0.45, 0.75) : k < 0.55 ? vec3(0.6, 0.52, 1.0) : k < 0.8 ? vec3(0.42, 0.9, 0.84) : vec3(0.95, 0.82, 0.48);
+      vRing = 0.0;
+    }
+    vA *= smoothstep(0.2, 1.2, depth);
   }
 `;
 
 const dustFS = /* glsl */ `
-  varying float vA; varying float vRing; varying vec3 vCol;
+  varying float vA; varying float vRing; varying vec3 vCol; varying float vShape;
   void main() {
-    float d = length(gl_PointCoord - 0.5);
+    // irregular, slightly elongated specks (each mote has its own orientation and stretch)
+    vec2 q = gl_PointCoord - 0.5;
+    float an = vShape * 31.4;
+    q = mat2(cos(an), -sin(an), sin(an), cos(an)) * q;
+    q.y *= 1.0 + 0.7 * fract(vShape * 13.7);
+    float d = length(q);
     if (d > 0.5) discard;
-    // in focus: a solid dot; out of focus: a disc with a brighter rim (lens bokeh)
-    float disc = smoothstep(0.5, 0.42, d);
-    float rim = smoothstep(0.3, 0.48, d) * disc;
-    float a = mix(smoothstep(0.5, 0.0, d), disc * 0.55 + rim * 0.45, vRing) * vA;
+    float a = mix(smoothstep(0.5, 0.05, d), smoothstep(0.5, 0.3, d) * 0.6, vRing) * vA;
     gl_FragColor = vec4(vCol, a);
   }
 `;
@@ -330,13 +343,13 @@ export function createField(canvas: HTMLCanvasElement, opts: { reducedMotion: bo
   const lines = new LineSegments(lg, lm);
 
   // dust
-  const M = small ? 420 : 1200;
+  const M = small ? 1400 : 3200;
   const r = rng(99);
   const dp = new Float32Array(M * 3);
   const dseed = new Float32Array(M).map(() => r());
   for (let i = 0; i < M; i++) {
-    // ambient bubbles: wide, but denser in the lower half (they rise around the hero mark)
-    if (dseed[i] < 0.45) dp.set([(r() - 0.5) * 11, -5 + Math.pow(r(), 1.5) * 9, -6 + r() * 8.5], i * 3);
+    // ambient dust fills the space evenly
+    if (dseed[i] < 0.72) dp.set([(r() - 0.5) * 13, (r() - 0.5) * 10, -8 + r() * 10.5], i * 3);
     else {
       // cylinder around the spine, denser near the axis
       const rad = 0.5 + Math.pow(r(), 1.6) * 2.4;

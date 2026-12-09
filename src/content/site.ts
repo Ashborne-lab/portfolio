@@ -654,3 +654,16 @@ export const sections = [
 
 /** Items shown in the floating nav (brief: Home, Work, Research, Open Source, Ventures, About, Contact). */
 export const navItems = sections.filter((s) => s.id !== 'experience');
+
+/* ── Dragon textures (optional uploads) ─────────────────────────────
+   The dragon ships with procedural scale and membrane maps. To use real texture files,
+   put them in /public/textures/dragon/ and list them here, e.g.
+     scales: { color: '/textures/dragon/scales_color.jpg', normal: '/textures/dragon/scales_normal.jpg', roughness: '/textures/dragon/scales_roughness.jpg' }
+   Maps must tile seamlessly; normal maps in OpenGL (+Y) convention. Only listed files are loaded. */
+export const dragonTextures: {
+  scales: { color?: string; normal: string; roughness?: string } | null;
+  membrane: { color?: string; normal: string; roughness?: string } | null;
+} = {
+  scales: null,
+  membrane: null,
+};
