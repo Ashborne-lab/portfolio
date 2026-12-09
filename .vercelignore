@@ -1,0 +1,11 @@
+# only the site source is uploaded; Vercel builds it
+docs
+tests
+test-results
+playwright-report
+.playwright-mcp
+out
+.next
+node_modules
+*.zip
+scripts/screenshots.mjs

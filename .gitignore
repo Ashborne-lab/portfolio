@@ -61,3 +61,4 @@ next-env.d.ts
 
 # downloaded texture archives (the extracted maps live in public/textures)
 /*.zip
+.env*
